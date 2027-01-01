@@ -43,7 +43,7 @@ zam_vec3_turn_yxz or zam_vec3_turn_zxy takes, and one read of a point
 after a move and a turn about y, or after a move and three turns in the
 order zam_vec3_place_xyz takes. A window of such a shape that counts under
 no mark but guarded is one run of statements, which a guard can hold
-whole: PORTS.md's form gives it its kernel's call (PORTS.md#sh4zam-and-the-runtime).
+whole: GCC.md's form gives it its kernel's call (GCC.md#sh4zam-and-the-runtime).
 
 It prints a row for each shape: how many windows hold it, in how many
 sources, how many of them count under each mark, and its kernel. Totals
@@ -80,7 +80,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tool import content, fail
+from regions import viewed
+from tool import fail
 
 # a string or character literal, which the scan for calls blanks
 LITERAL = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'')
@@ -202,7 +203,7 @@ class Window:
     @property
     def taken(self):
         """Whether the window is closed, has a kernel's shape and counts
-        under no mark but guarded: one run of statements, which PORTS.md's
+        under no mark but guarded: one run of statements, which GCC.md's
         form can hold. Whether a guard's call is the kernel's is --check's."""
         return bool(self.kernel) and self.closed and not self.marks - {'guarded'}
 
@@ -675,7 +676,7 @@ def main(argv=None):
         kernel_names = {name for name, _ in KERNELS.values()}
         broken = []
         for path in paths:
-            text = content(path).decode('latin-1')
+            text = viewed(path, 'latin-1')
             found = windows(path, text)
             broken += [line for window in found
                        if 'guarded' in window.marks
@@ -685,7 +686,7 @@ def main(argv=None):
         if broken:
             fail(*broken)
         return
-    found = [window for path in paths for window in windows(path, content(path).decode('latin-1'))]
+    found = [window for path in paths for window in windows(path, viewed(path, 'latin-1'))]
     print('\n'.join([listing(window) for window in found] if args.list else summary(found)))
 
 

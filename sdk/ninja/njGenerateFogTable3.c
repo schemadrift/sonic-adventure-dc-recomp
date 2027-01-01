@@ -103,6 +103,26 @@ void njGenerateFogTable3(NJS_FOG_TABLE fog, Float n, Float f)
 #endif
         }
     } else {
+#ifdef NONMATCHING
+        /* The divisors increase even across rows (31/16 to 2).
+         * If entry zero at -f lies beyond -n, seven probes find
+         * the last entry that does. Keep FDIV and the strict
+         * comparison so a depth on the near plane gets zero fog. */
+        if (n > f) {
+            Int last = 0;
+            Int step;
+
+            for (step = FOG_TABLE_ENTRIES / 2; step; step >>= 1) {
+                i = last + step;
+                if (-n < -f / ENTRY_DIVISOR(i)) {
+                    last = i;
+                }
+            }
+            count = last + 1;
+        } else {
+            count = 0;
+        }
+#else
         /* count the entries farther than n, which come first */
         count = 0;
         for (i = 0; i < FOG_TABLE_ENTRIES; i++) {
@@ -111,9 +131,11 @@ void njGenerateFogTable3(NJS_FOG_TABLE fog, Float n, Float f)
                 count++;
             }
         }
+#endif
         /* n becomes the depth of the first entry no farther than n, where the
          * fog reaches 0 */
         distance = -f / ENTRY_DIVISOR(count);
+#if REGION <= REGION_JAPAN
         /* @hack spelling: n set to the distance and then negated, which keeps
          * the loops' 15 in R4 and 1 in R5 (MOV #15,R4 at 0x8c6168fe, MOV #1,R5
          * at 0x8c6168e6); as n = -distance, the two trade and 10 of 266 words
@@ -124,6 +146,21 @@ void njGenerateFogTable3(NJS_FOG_TABLE fog, Float n, Float f)
          * initializer, which keeps count in R14 and i in R7 (MOV #0,R14 at
          * 0x8c616996, MOV #0,R7 at 0x8c616998); as for (i = 0; ...), the two
          * trade, and so do 15 and 1, and 33 of 266 words differ */
+#else
+        n = -distance;
+        /* @hack redundant: a dead use of n, never run, which has SHC 5.1 keep
+         * the loops' 15 in R5 and 1 in R4 (MOV #15,R5 at 0x8c63fc66, MOV #1,R4
+         * at 0x8c63fc72); without it, the two trade and 10 of 316 words
+         * differ */
+        if (0) {
+            /* NOLINTNEXTLINE(clang-diagnostic-self-assign) */
+            n = n;
+        }
+        /* @hack spelling: i set before range, and the loop left without an
+         * initializer, which has SHC 5.1 put MOV R12,R6 ahead of the FLOAT at
+         * 0x8c63fd46, as the image does; as for (i = 0; ...), 11 of 316
+         * words differ */
+#endif
         i = 0;
         range = n - f;
 #ifdef DREAMCAST

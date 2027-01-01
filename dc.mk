@@ -33,7 +33,7 @@ endif
 UNFETCHED  := $(filter-out $(if $(SH4ZAM),$(shell sha256sum $(SH4ZAM) 2> /dev/null | \
 	awk 'NR == FNR { line[$$1 " " $$2]; next } ($$1 " " $$2) in line { print $$2 }' tools/SHA256SUMS -)),$(SH4ZAM))
 DOWNLOADS  += $(filter-out $(wildcard $(PINNED_GCC) $(filter-out $(UNFETCHED),$(SH4ZAM))), \
-	$(if $(filter dc dc-disc dc-check dc-order,$(MAKECMDGOALS)),$(PINNED_GCC) $(SH4ZAM)))
+	$(if $(filter dc dc-disc dc-pictures dc-check dc-stubs dc-order,$(MAKECMDGOALS)),$(PINNED_GCC) $(SH4ZAM)))
 # The toolchain's sources unpack with tar, one that gzip compressed and four
 # that xz did, and build with c++. Where the driver is a download, UNPACKED
 # has the host checked for tar, and for gzip where tar runs it, and the check
@@ -41,7 +41,7 @@ DOWNLOADS  += $(filter-out $(wildcard $(PINNED_GCC) $(filter-out $(UNFETCHED),$(
 # each image's content with cmp, and make dc-check builds no content
 UNPACKED   += %/sh-elf-gcc
 $(call check_host,$(if $(filter %/sh-elf-gcc,$(DOWNLOADS)),$(call unpacker,liblzma,xz) c++) \
-	$(if $(filter dc dc-disc dc-order,$(MAKECMDGOALS)),cmp))
+	$(if $(filter dc dc-disc dc-pictures dc-order,$(MAKECMDGOALS)),cmp))
 
 # make reads config/gcc.mk, GCC's flags, and config/dreamcast.mk, the
 # port's composition, for DC_GOALS alone, so a fault in either stops only a
@@ -87,10 +87,18 @@ SH_ELF_GCC := --target=sh-elf --enable-languages=c --with-newlib --without-heade
 # it holds each flag that shapes libgcc.a, and is one text in every checkout
 # of a host
 sh_elf_map = --with-debug-prefix-map=$1=.
-SH_ELF_REQUEST := $(strip $(SH_ELF_SOURCES) $(shell awk '$$2 ~ "^tools/sh-elf.src/"' tools/SHA256SUMS) \
+SH_ELF_INPUTS := $(strip $(SH_ELF_SOURCES) $(shell awk '$$2 ~ "^tools/sh-elf.src/"' tools/SHA256SUMS) \
 	host $(HOST) binutils $(SH_ELF_BINUTILS) gcc $(SH_ELF_GCC) $(call sh_elf_map,CURDIR))
+SH_ELF_REQUEST := clean-region-v1 $(SH_ELF_INPUTS)
 ifneq ($(wildcard $(PINNED_GCC)),)
-ifneq ($(strip $(file <tools/sh-elf/request.txt)),$(SH_ELF_REQUEST))
+SH_ELF_INSTALLED := $(strip $(file <tools/sh-elf/request.txt))
+ifeq ($(SH_ELF_INSTALLED),$(SH_ELF_INPUTS))
+# Earlier receipts predate unsetting REGION. Exercise ld's default script
+# on a tiny binary input before trusting an otherwise identical install.
+ifneq ($(shell tools/sh-elf/bin/sh-elf-ld -EL -e 0 -o /dev/null -b binary tools/sh-elf/request.txt 2>/dev/null && echo ok),ok)
+$(error tools/sh-elf: the old linker failed a test link; remove tools/sh-elf, and make builds it again)
+endif
+else ifneq ($(SH_ELF_INSTALLED),$(SH_ELF_REQUEST))
 $(error tools/sh-elf: its request.txt names another build than dc.mk's; remove tools/sh-elf, and make builds it again)
 endif
 endif
@@ -143,7 +151,8 @@ $(eval $(call stamp,ld,$(SH_ELF)/bin/sh-elf-gcc,$(SH_ELF)/bin/sh-elf-ld $(SH_ELF
 # data of its gen/ ranges. config/dreamcast.mk composes the rest. An entry
 # P.src:C of DC_REPLACED compiles C to build/dc/P.o, the object P.src would
 # assemble to, so C replaces P.src. An entry P.c:C replaces P.c alike, P.c
-# one of ASMCODE's sources, whose functions are inline assembly. An entry
+# one of ASMCODE's sources, whose functions are inline assembly, or of
+# DC_ABSENT's (config/dreamcast.mk). An entry
 # IMAGE:C of DC_ADDED compiles C to build/dc/C.o, which IMAGE links after
 # its sources'. GNU as assembles each .src file that no entry of DC_REPLACED
 # names. No SHC builds C either names
@@ -157,8 +166,10 @@ DC_PAIRS := $(join $(DC_REPLACED_OBJ),$(patsubst %,:%,$(foreach r,$(DC_REPLACED)
 	$(join $(DC_ADDED_OBJ),$(DC_ADDED_C:%=:%))
 # $(call gcc_of,OBJECTS) gives the GCC object of each of OBJECTS, which are
 # SHC's objects under build/. It leaves out each whose source holds inline
-# assembly, which the split's rules build
-gcc_of   = $(patsubst build/%.obj,build/dc/%.o,$(filter-out $(INLINE_C:%.c=build/%.obj),$1))
+# assembly, which the split's rules build, and each a C of DC_REPLACED's
+# compiles to, config/dreamcast.mk's DC_ABSENT
+gcc_of   = $(filter-out $(DC_REPLACED_OBJ),$(patsubst build/%.obj,build/dc/%.o,$(filter-out \
+	$(INLINE_C:%.c=build/%.obj),$1)))
 DC_C_OBJ := $(call gcc_of,$(C_SOURCE_OBJ))
 DC_INLINE_OBJ := $(filter-out $(DC_REPLACED_OBJ),$(patsubst %.c,build/dc/%.o,$(filter-out $(DONOR_C),$(INLINE_C))))
 DC_ASM_OBJ := $(filter-out $(DC_REPLACED_OBJ),$(ASM_SRC:%.src=build/dc/%.o))
@@ -169,7 +180,7 @@ DC_ASM_OBJ := $(filter-out $(DC_REPLACED_OBJ),$(ASM_SRC:%.src=build/dc/%.o))
 # code, and code the link-time compile inlined into a kernel would take it
 # past its window. A last or cold row's object keeps its code where the row
 # puts it, so that a change to it moves no code ahead of it while it takes
-# the same names of the compiled C, as config/1st_read/kernel.txt says, and
+# the same names of the compiled C, as 1ST_READ.BIN's kernel.txt says, and
 # a data row's keeps its section. DC_KERNEL_SOURCES is those sources: the
 # second field of each row but an over row's and a window row's, which name
 # kernels, and a starts row's, which names an output section. A packed row
@@ -179,7 +190,7 @@ DC_ASM_OBJ := $(filter-out $(DC_REPLACED_OBJ),$(ASM_SRC:%.src=build/dc/%.o))
 # config/gcc.mk's GCC_APART names: as for GCC_HOT, the C a compile reads,
 # whose object is a pair's for the C of DC_PAIRS
 DC_KERNEL_SOURCES := $(shell awk '{ sub(/#.*/, "") } NF > 1 && $$1 !~ /^(over|window|starts|packed)$$/ { print $$2 }' \
-	/dev/null $(wildcard config/*/kernel.txt))
+	/dev/null $(wildcard $(addsuffix /kernel.txt,$(IMAGE_HOMES))))
 DC_APART_OBJ := $(filter $(GCC_APART:%.c=build/dc/%.o),$(DC_C_OBJ)) $(foreach p,$(DC_PAIRS),$(if \
 	$(filter $(GCC_APART),$(lastword $(subst :, ,$p))),$(firstword $(subst :, ,$p))))
 DC_LTO_OBJ := $(filter-out $(addprefix build/dc/,$(addsuffix .o,$(basename $(DC_KERNEL_SOURCES)))) $(DC_APART_OBJ), \
@@ -225,19 +236,77 @@ DC_SH4ZAM_LIB := build/dc/sh4zam/libsh4zam.a
 # image that divides takes its one member
 DC_DIVIDE_OBJ := build/dc/engine/dc/divide.o
 DC_DIVIDE_LIB := build/dc/engine/dc/libdivide.a
+# AICAFLOW, an AICAflow checkout, has ADX_DecodeSteFloat decode in AICAflow's
+# SH-4 assembly (sdk/sofdec/adx_dcda.c; GCC.md#adx-decoding).
+# The decoder's C and its caller's see AICAFLOW_ADX, and the assembly's
+# object, DC_ADX_OBJ, joins the wrappers' in their archive, from which
+# 1ST_READ.BIN's link takes it. Without AICAFLOW no command changes, and the
+# C decodes
+ifneq ($(AICAFLOW),)
+DC_ADX_SOURCE := $(AICAFLOW)/driver/sh4/src/adx_sh4.s
+DC_ADX_OBJ := build/dc/aicaflow/adx_sh4.o
+build/dc/sdk/sofdec/adx_dcda.o build/dc/sdk/sofdec/adx_xpnd.o: private GCCFLAGS += -DAICAFLOW_ADX
+# AICAflow also takes the sound processor in place of the SDK's sound
+# library (engine/dc/aicaflow/aicaflow_sound.h). The objects named here see
+# AICAFLOW_SOUND. The main executable adds AICAflow's library and its layer
+# (config/dreamcast.mk's DC_ADDED), which compile under DC_AICAFLOW_FLAGS:
+# AICAflow without threads or files, locking the G2 bus once for each run of
+# its accesses (the layer's afx_host_g2_lock), its streams reading the sound
+# processor's clock once in 64 ms and working it out between from the
+# layer's millisecond timer (afx_host_timer_ms_gettime64), its realloc the layer's
+# (afx_shinobi_realloc), the layer's math.h and malloc.h ahead of the
+# SDK's, and the checkout's headers and sources. The disc's sound driver,
+# MASARU.DRV in DISC_DIR (SONICAD/ on Europe's), which the game reads into
+# the work area and gives
+# sdDrvInit, takes AICAflow's firmware, DC_AICAFLOW_DRIVER
+DC_AICAFLOW_FLAGS := -DAFX_HOST_THREADS=0 -DAFX_HOST_G2_LOCK=1 -DAFX_HOST_STREAM_CLOCK_MS=64 -DAFX_NO_FILE_IO -Drealloc=afx_shinobi_realloc \
+	-Iengine/dc/aicaflow/include $(addprefix -I$(AICAFLOW)/driver/,host/shim sh4/include include format/include . \
+	splash/src splash/generated)
+# AICAFLOW_REPORT=1 has the sound's counts on kos-tool's console every few
+# seconds, under its GD resident (engine/dc/aicaflow/aicaflow_sound.c)
+DC_AICAFLOW_FLAGS += $(if $(filter-out 0,$(AICAFLOW_REPORT)),-DAICAFLOW_REPORT)
+# AICAFLOW_SFX_ONLY=1 keeps the streams, the music and the voices, at no
+# gain: they run as ever, so the game's timing is its own, and the effects
+# are heard alone (engine/dc/aicaflow/mw_afx.c)
+DC_AICAFLOW_FLAGS += $(if $(filter-out 0,$(AICAFLOW_SFX_ONLY)),-DAICAFLOW_SFX_ONLY)
+DC_AICAFLOW_DRIVER := build/dc/$(DISC_DIR)/MASARU.DRV
+# what ADVERTISE, which holds AICAflow's splash, takes of the main
+# executable's AICAflow, for tools/spec.py's --imports
+DC_AICAFLOW_IMPORTS := engine/dc/aicaflow/imports.txt
+# the file holds the firmware and, behind it, the table of QSound's places
+# from the disc's own driver, DC_SDK_DRIVER, for engine/dc/aicaflow/fx.c
+# (tools/qsound.py)
+DC_SDK_DRIVER := build/dc/orig/$(DISC_DIR)/MASARU.DRV
+# Tracks can change without the descriptor changing. Read the selected
+# image each time, but leave an identical extraction's timestamp alone.
+$(DC_SDK_DRIVER): build/gdi FORCE
+	@$(call status,gdi,$@)
+	$(Q)set -e; mkdir -p $(@D); tmp=$$(mktemp -d build/dc/orig.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+		build/gdi extract $(call quoted,$(GDI_IMAGE)) "$$tmp" $(DISC_DIR)/MASARU.DRV; \
+		file="$$tmp/$(DISC_DIR)/MASARU.DRV"; cmp -s "$$file" $@ || mv "$$file" $@
+$(filter build/dc/engine/dc/aicaflow/%,$(DC_ADDED_OBJ)): private GCCFLAGS += $(DC_AICAFLOW_FLAGS)
+# SH4ZAM's splash is ADVERTISE's (engine/dc/aicaflow/sh4zam_splash.c): the
+# main executable's object of it, which its kernel table places, holds
+# nothing
+build/dc/engine/dc/sh4zam_splash.o: private GCCFLAGS += -DSH4ZAM_SPLASH_ABSENT
+build/dc/src/main.o build/dc/src/sound/sound.o build/dc/src/system/frame.o \
+build/dc/modules/movie/movie.o build/dc/modules/movie/sdk/mwsfd.o \
+build/dc/sdk/sofdec/mw_rna.o build/dc/src/progress/demo.o: private GCCFLAGS += -DAICAFLOW_SOUND -I.
+endif
 # DC_OBJ is every object make dc builds, from the lists DC_OBJ_LISTS names
-DC_OBJ_LISTS := DC_C_OBJ DC_PAIRED_OBJ DC_INLINE_OBJ DC_ASM_OBJ DC_CONTENT_OBJ DC_SH4ZAM_OBJ DC_DIVIDE_OBJ
+DC_OBJ_LISTS := DC_C_OBJ DC_PAIRED_OBJ DC_INLINE_OBJ DC_ASM_OBJ DC_CONTENT_OBJ DC_SH4ZAM_OBJ DC_DIVIDE_OBJ \
+	DC_ADX_OBJ
 DC_OBJ := $(foreach l,$(DC_OBJ_LISTS),$($l))
 # Stop on an entry of DC_REPLACED that isn't P.src:C or P.c:C, P.src a
-# .src file an image places, P.c one of ASMCODE's and C a C source, and on
-# one of DC_ADDED that isn't IMAGE:C, C a C source. Stop too where an added
-# C compiles to another source's object
+# .src file an image places, P.c one of ASMCODE's or DC_ABSENT's and C a C
+# source, and on one of DC_ADDED that isn't IMAGE:C, C a C source. Stop too
+# where an added C compiles to another source's object
 ifneq ($(DC_GOALS),)
 UNREPLACED := $(strip $(foreach r,$(DC_REPLACED),$(if $(and $(filter 2,$(words $(subst :, ,$r))),\
-	$(filter $(ASM_SRC) $(ASMCODE),$(word 1,$(subst :, ,$r))),$(filter %.c,$(wildcard $(word 2,$(subst :, ,$r))))),,$r)))
+	$(filter $(ASM_SRC) $(ASMCODE) $(DC_ABSENT),$(word 1,$(subst :, ,$r))),$(filter %.c,$(wildcard $(word 2,$(subst :, ,$r))))),,$r)))
 ifneq ($(UNREPLACED),)
 $(error $(UNREPLACED): an entry of DC_REPLACED, and not P.src:C or P.c:C, P.src a .src file an image places, \
-	P.c one of ASMCODE's and C a C source)
+	P.c one of ASMCODE's or DC_ABSENT's and C a C source)
 endif
 UNADDED := $(strip $(foreach a,$(DC_ADDED),$(if $(and $(filter 2,$(words $(subst :, ,$a))),\
 	$(filter %.c,$(wildcard $(word 2,$(subst :, ,$a))))),,$a)))
@@ -276,8 +345,9 @@ DC_LINKED := $(sort $(DC_ADDED_OBJ) $(foreach i,$(sort $(foreach l,$(LINKS),$(ca
 	$(call gcc_image_obj,$i)))
 
 # $(call gcc_flags,FLAGS) is GCC's flags for a source: GCCFLAGS, then -O0
-# where FLAGS, SHC's flags for the source, hold -optimize=0
-gcc_flags = $(GCCFLAGS) $(if $(filter -optimize=0,$1),-O0)
+# where FLAGS, SHC's flags for the source, hold -optimize=0 and config/gcc.mk's
+# GCC_IGNORE_SHC_O0 doesn't name the source
+gcc_flags = $(GCCFLAGS) $(if $(filter $(GCC_IGNORE_SHC_O0),$<),,$(if $(filter -optimize=0,$1),-O0))
 # $(call gcc,INCLUDES,FLAGS,RELEASE[,C]) compiles the source to $@ under
 # gcc_flags. INCLUDES is the route's include directories, split by commas,
 # which GCC searches as SHC does. FLAGS is SHC's flags for the source. C,
@@ -298,7 +368,7 @@ gcc_flags = $(GCCFLAGS) $(if $(filter -optimize=0,$1),-O0)
 # is in place, so it stays for a compile that fails
 gcc = mkdir -p $(@D) && (LC_ALL=C $(SH_ELF)/bin/sh-elf-gcc $(call gcc_flags,$2) $(if $4,-iquote $(<D)) \
 	$(addprefix -I,$(subst $(comma), ,$1)) -fdiagnostics-plain-output -MD -MP -MT $@ -MF $(@:.o=.d).tmp $(if $3,-E \
-	$(or $4,$<) > $(@:.o=.i) && python3 tools/floats.py \
+	$(or $4,$<) > $(@:.o=.i) && $(python_cmd) tools/floats.py \
 	$(strip --shc $3 $(filter -fpu=single -double=float -aggressive=2,$2)) \
 	--system $(SH4ZAM_INCLUDE) $(@:.o=.i) && LC_ALL=C $(SH_ELF)/bin/sh-elf-gcc $(call gcc_flags,$2) \
 	-fdiagnostics-plain-output -c -o $@ $(@:.o=.i),-c -o $@ $(or $4,$<))) $(gcc_quiet) && \
@@ -317,9 +387,9 @@ unexport CPATH C_INCLUDE_PATH
 # its path from the root, as it names engine/dc/njsprite.h and
 # sdk/ninja/njkamui.h
 DC_INC    := sdk/include,src,.
-# A movie SDK member with inline assembly sees the SDK's headers under GCC
-# too, as under SHC
-$(patsubst %.c,build/dc/%.o,$(filter $(MOVIE_SDK),$(ASMCODE))): ASMCODE_INC := $(SDK_INC)
+# Movie SDK and SDK_ASMCODE_C members with inline assembly see the SDK's
+# headers under GCC too, as under SHC
+$(patsubst %.c,build/dc/%.o,$(filter $(MOVIE_SDK) $(SDK_ASMCODE_C),$(ASMCODE))): ASMCODE_INC := $(SDK_INC)
 
 # make dc builds every GCC object, and links the images
 dc: $(DC_OBJ) build/dc/manifest.txt
@@ -374,7 +444,7 @@ $(DC_COMPILED): build/headers.txt build/dc/headers.txt build/dc/sh4zam/headers.t
 # changes, as where GCC's flags for an object change, or the include
 # directories or the flags of SHC's its compile reads, or a macro its recipe
 # runs, or what config/dreamcast.mk gives the census or the link. An edit to
-# the Makefile, config/compilers.mk, dc.mk, config/gcc.mk or
+# the Makefile, compilers.mk, dc.mk, config/gcc.mk or
 # config/dreamcast.mk that changes no command, as a comment doesn't, builds
 # nothing again. dc_recorded keeps no record where make reads this file for a
 # goal under tools/sh-elf/ or tools/sh4zam/ alone: config/gcc.mk and
@@ -394,20 +464,20 @@ $(DC_CONTENT_OBJ): $(FLOATS)
 # includes
 dc_game    = $(call gcc,$(GAME_INC),$(GAME))
 dc_sdk     = $(call gcc,$(SDK_INC),$(SDK))
-dc_runtime = $(call gcc,$(R32_SDK_INC),$(RUNTIME))
+dc_runtime = $(call gcc,$(RUNTIME_INC),$(RUNTIME))
 dc_patched = $(call gcc,$(PATCHED_INC),$(SDK))
 dc_r26_sdk = $(call gcc,$(R26_SDK_INC),$(SDK))
-dc_r32_sdk = $(call gcc,$(R32_SDK_INC),$(SDK))
+dc_gd      = $(call gcc,$(GD_INC),$(SDK))
 
-$(call gcc_of,$(R32_GAME_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$$*.c,dc_game) | $(FETCHED)
+$(call gcc_of,$(GAME_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$$*.c,dc_game) | $(FETCHED)
 	@$(call status,gcc,$<)
 	$(Q)$(dc_game)
 
-$(call gcc_of,$(R10_SDK_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$$*.c,dc_sdk) | $(FETCHED)
+$(call gcc_of,$(SDK_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$$*.c,dc_sdk) | $(FETCHED)
 	@$(call status,gcc,$<)
 	$(Q)$(dc_sdk)
 
-$(call gcc_of,$(R32_RUNTIME_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$$*.c,dc_runtime) | $(FETCHED)
+$(call gcc_of,$(RUNTIME_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$$*.c,dc_runtime) | $(FETCHED)
 	@$(call status,gcc,$<)
 	$(Q)$(dc_runtime)
 
@@ -419,9 +489,9 @@ $(call gcc_of,$(R26_SDK_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$
 	@$(call status,gcc,$<)
 	$(Q)$(dc_r26_sdk)
 
-$(call gcc_of,$(R32_SDK_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$$*.c,dc_r32_sdk) | $(FETCHED)
+$(call gcc_of,$(GD_OBJ)): build/dc/%.o: %.c $(GCC_ID) $$(call dc_recorded,$$*.c,dc_gd) | $(FETCHED)
 	@$(call status,gcc,$<)
-	$(Q)$(dc_r32_sdk)
+	$(Q)$(dc_gd)
 
 # No SHC builds a source of DC_PAIRED_OBJ's, so it takes none of SHC's flags
 # and no release
@@ -470,12 +540,24 @@ $(DC_SH4ZAM_LIB): $(DC_SH4ZAM_OBJ) build/dc/sh4zam/members.txt $(LD_ID) \
 	$(Q)$(dc_archive)
 
 # GNU as assembles the wrappers as it does SH4ZAM's assembly, and the
-# archive holds their object alone
+# archive holds their object, and with AICAFLOW the ADX kernel's
 $(DC_DIVIDE_OBJ): build/dc/%.o: %.s $(GCC_ID) $$(call dc_recorded,$$*.s,dc_sh4zam_as)
 	@$(call status,gas,$<)
 	$(Q)$(dc_sh4zam_as)
-dc_divide_archive = mkdir -p $(@D) && rm -f $@ && $(SH_ELF)/bin/sh-elf-ar rcsD $@ $(DC_DIVIDE_OBJ)
-$(DC_DIVIDE_LIB): $(DC_DIVIDE_OBJ) $(LD_ID) $$(call dc_recorded,$(DC_DIVIDE_OBJ),dc_divide_archive)
+ifneq ($(AICAFLOW),)
+$(DC_ADX_OBJ): $(DC_ADX_SOURCE) $(GCC_ID) $$(call dc_recorded,$(DC_ADX_SOURCE),dc_sh4zam_as)
+	@$(call status,gas,$<)
+	$(Q)$(dc_sh4zam_as)
+# the disc's driver, whose record names the checkout's firmware, so another
+# AICAFLOW builds it again
+dc_qsound = mkdir -p $(@D) && $(python_cmd) tools/qsound.py $< $(DC_SDK_DRIVER) $@
+$(DC_AICAFLOW_DRIVER): $(AICAFLOW)/firmware/aicaflow.drv $(DC_SDK_DRIVER) tools/qsound.py tools/tool.py \
+		$$(call dc_recorded,$(AICAFLOW)/firmware/aicaflow.drv,dc_qsound)
+	@$(call status,qsound,$@)
+	$(Q)$(dc_qsound)
+endif
+dc_divide_archive = mkdir -p $(@D) && rm -f $@ && $(SH_ELF)/bin/sh-elf-ar rcsD $@ $(DC_DIVIDE_OBJ)$(DC_ADX_OBJ:%= %)
+$(DC_DIVIDE_LIB): $(DC_DIVIDE_OBJ) $(DC_ADX_OBJ) $(LD_ID) $$(call dc_recorded,$(DC_DIVIDE_OBJ),dc_divide_archive)
 	@$(call status,ar,$@)
 	$(Q)$(dc_divide_archive)
 
@@ -486,12 +568,12 @@ $(DC_DIVIDE_LIB): $(DC_DIVIDE_OBJ) $(LD_ID) $$(call dc_recorded,$(DC_DIVIDE_OBJ)
 # tools/float_asm.py says
 define dc_assemble
 $(Q)mkdir -p $(@D)
-$(Q)python3 tools/tags.py --abi $(CONTRACTS:%=--contract %) $<
-$(Q)python3 tools/floats.py --assembly $<
-$(Q)build/shckit translate -o build/dc/$*.s $<
+$(Q)$(python_cmd) tools/tags.py --abi $(CONTRACTS:%=--contract %) $<
+$(Q)$(python_cmd) tools/floats.py --assembly $<
+$(Q)build/shckit translate -o build/dc/$*.s $(call region_src,$<)
 $(Q)$(SH_ELF)/bin/sh-elf-as $(GASFLAGS) -o $@ build/dc/$*.s
 endef
-$(DC_ASM_OBJ): build/dc/%.o: %.src build/shckit tools/tags.py tools/csource.py $(FLOATS) tools/layout.py \
+$(DC_ASM_OBJ): build/dc/%.o: %.src $$(call region_src,$$*.src) build/shckit tools/tags.py $(FLOATS) \
 		$(CONFIG_TOOLS) $(TABLES) $(GCC_ID) $$(call dc_recorded,$$*.src,dc_assemble)
 	@$(call status,gas,$<)
 	$(dc_assemble)
@@ -501,12 +583,12 @@ $(DC_ASM_OBJ): build/dc/%.o: %.src build/shckit tools/tags.py tools/csource.py $
 # translates for the C's file-scope asm to include. Where every block lies on
 # the matching side of a guard, the text is empty. shckit refuses an empty text,
 # so the split translates none, and the C includes none
-split = mkdir -p $(@D) && python3 tools/tags.py --abi $(CONTRACTS:%=--contract %) $< && \
-	python3 tools/inline.py $< build/dc/$*.c build/dc/$*_inline.src && \
-	python3 tools/floats.py --assembly build/dc/$*_inline.src && \
+split = mkdir -p $(@D) && $(python_cmd) tools/tags.py --abi $(CONTRACTS:%=--contract %) $< && \
+	$(python_cmd) tools/inline.py $< build/dc/$*.c build/dc/$*_inline.src && \
+	$(python_cmd) tools/floats.py --assembly build/dc/$*_inline.src && \
 	if [ -s build/dc/$*_inline.src ]; then build/shckit translate -o build/dc/$*_inline.s build/dc/$*_inline.src; \
 	else rm -f build/dc/$*_inline.s; fi
-SPLIT_NEEDS := tools/inline.py $(FLOATS) tools/tags.py tools/csource.py tools/layout.py $(CONFIG_TOOLS) \
+SPLIT_NEEDS := tools/inline.py $(FLOATS) tools/tags.py $(CONFIG_TOOLS) \
 	$(TABLES) build/shckit $(GCC_ID)
 
 define dc_asmcode_split
@@ -517,6 +599,15 @@ $(filter-out $(DC_REPLACED_OBJ),$(ASMCODE:%.c=build/dc/%.o)): build/dc/%.o: %.c 
 		$$(call dc_recorded,$$*.c,dc_asmcode_split) | $(FETCHED)
 	@$(call status,gcc,$< (split))
 	$(dc_asmcode_split)
+
+define dc_game_asmcode_split
+$(Q)$(split)
+$(Q)$(call gcc,$(GAME_INC),$(GAME),,build/dc/$*.c)
+endef
+$(filter-out $(DC_REPLACED_OBJ),$(GAME_ASMCODE_C:%.c=build/dc/%.o)): build/dc/%.o: %.c $(SPLIT_NEEDS) \
+		$$(call dc_recorded,$$*.c,dc_game_asmcode_split) | $(FETCHED)
+	@$(call status,gcc,$< (split))
+	$(dc_game_asmcode_split)
 
 define dc_patched_split
 $(Q)$(split)
@@ -541,7 +632,8 @@ $(patsubst %.c,build/dc/%.o,$(filter $(INLINE_C),$(GRAFTED_C))): build/dc/%.o: %
 $(DC_INLINE_OBJ:.o=.c): ;
 
 # GCC compiles an image's content under the game's flags, and the float pass
-# reads its constants as R32 reads a gen/ range's C. GNU ld then links it as
+# reads its constants as the region's game release reads a gen/ range's C. GNU
+# ld then links it as
 # content.ld says: each name it defines, and each it uses from elsewhere, at
 # its address in the image. cmp holds the link's bytes to content.bin, the
 # image's. The content writes each pointer into RAM as a name, which the link
@@ -551,7 +643,7 @@ dc_content_ld = $(SH_ELF)/bin/sh-elf-ld -m shlelf --orphan-handling=error --fata
 dc_content_cmp = cmp -s $(@:.o=.bin) build/$*/content.bin || \
 	(echo "$@: linked at the disc's addresses, it differs from build/$*/content.bin"; false)
 define dc_content
-$(Q)$(call gcc,$(GEN_INC),$(GAME),r32)
+$(Q)$(call gcc,$(GEN_INC),$(GAME),$(if $(filter V51R03,$(GAME_RELEASE)),v51r03,r32))
 $(Q)$(dc_content_ld)
 $(Q)$(dc_content_cmp)
 endef
@@ -581,9 +673,9 @@ endif
 # and each name nothing binds to DIR/unbound.txt. It takes
 # config/dreamcast.mk's DC_STARTS as --starts, where that names any. Each
 # image searches SH4ZAM's archive, then the division's
-dc_spec = SH_ELF=$(SH_ELF) python3 tools/spec.py --archive $(DC_SH4ZAM_LIB) --archive $(DC_DIVIDE_LIB)$(if \
+dc_spec = SH_ELF=$(SH_ELF) $(python_cmd) tools/spec.py --archive $(DC_SH4ZAM_LIB) --archive $(DC_DIVIDE_LIB)$(if \
 	$(DC_ADDED), $(subst :, build/dc/,$(DC_ADDED:%.c=--add %.o)))$(if \
-	$(DC_STARTS), --starts $(DC_STARTS)) --list $1/unbound.txt $1/spec.txt
+	$(DC_STARTS), --starts $(DC_STARTS))$(DC_AICAFLOW_IMPORTS:%= --imports %) --list $1/unbound.txt $1/spec.txt
 # make dc's link. tools/spec.py plans it, writing the spec by which
 # tools/ld.py links each image. The link-time compile's flags reach it as
 # one word, --lto=FLAGS, so that a FLAGS of one flag is no option of
@@ -599,19 +691,20 @@ define dc_link
 $(Q)rm -rf $@ build/dc/disc build/dc/disc.partial
 $(Q)mkdir -p build/dc/link
 $(Q)$(call dc_spec,build/dc/link)
-$(Q)SH_ELF=$(SH_ELF) python3 tools/ld.py --lto='$(GCC_LTO_LINK)' build/dc/link/spec.txt build/dc/link
-$(Q)SH_ELF=$(SH_ELF) python3 tools/verify.py --abi='$(GCC_ABI)' build/dc/link/spec.txt build/dc/link
-$(Q)SH_ELF=$(SH_ELF) python3 tools/publish.py build/dc/link/spec.txt build/dc/link $@
+$(Q)SH_ELF=$(SH_ELF) $(python_cmd) tools/ld.py --lto='$(GCC_LTO_LINK)' build/dc/link/spec.txt build/dc/link
+$(Q)SH_ELF=$(SH_ELF) $(python_cmd) tools/verify.py --abi='$(GCC_ABI)' build/dc/link/spec.txt build/dc/link
+$(Q)SH_ELF=$(SH_ELF) $(python_cmd) tools/publish.py build/dc/link/spec.txt build/dc/link $@
 endef
 build/dc/manifest.txt: $(DC_LINKED) $(DC_SH4ZAM_LIB) $(DC_DIVIDE_LIB) $(MEMORY_SOURCES) $(DC_PUBLISHED) \
-		config/imports.txt config/declarations.txt $(TABLES) tools/spec.py tools/ld.py tools/verify.py \
+		config/imports.txt $(DC_AICAFLOW_IMPORTS) config/declarations.txt $(TABLES) tools/spec.py tools/ld.py \
+		tools/verify.py \
 		tools/decls.py tools/dwarf.py tools/publish.py tools/manifest.py tools/gcclink.py tools/elf.py \
 		$(MEMORY_TOOLS) build/prskit $(LD_ID) $$(call dc_recorded,config/imports.txt,dc_link) | \
 		build/dc/census.ok build/dc/imports.ok
 	@$(call status,link,build/dc/link)
 	$(dc_link)
 
-# make dc-order writes config/1st_read/order.txt, the record of where each
+# make dc-order writes 1ST_READ.BIN's order.txt, the record of where each
 # of the kernel table's warm rows lies, which make dc's link lays the rows
 # by and holds itself to, for the objects as they are built. It moves no
 # warm row that fits where the record has it, and gives a row that fits no
@@ -630,22 +723,25 @@ build/dc/manifest.txt: $(DC_LINKED) $(DC_SH4ZAM_LIB) $(DC_DIVIDE_LIB) $(MEMORY_S
 DC_SEARCH := $(if $(filter command line,$(origin SEARCH)),$(if $(filter-out 0,$(SEARCH)), --search))
 DC_PACK   := $(if $(filter command line,$(origin PACK)),$(if $(filter-out 0,$(PACK)), --pack))
 dc-order: $(DC_LINKED) $(DC_SH4ZAM_LIB) $(DC_DIVIDE_LIB)
-	@$(call status,order,config/1st_read/kernel.txt)
+	@$(call status,order,$(call image_dir,1st_read)/kernel.txt)
 	$(Q)mkdir -p build/dc/order
 	$(Q)$(call dc_spec,build/dc/order)
-	$(Q)SH_ELF=$(SH_ELF) python3 tools/order.py$(DC_SEARCH)$(DC_PACK) build/dc/order/spec.txt build/dc/order
+	$(Q)SH_ELF=$(SH_ELF) $(python_cmd) tools/order.py$(DC_SEARCH)$(DC_PACK) build/dc/order/spec.txt build/dc/order
 
 # make dc-disc builds its disc from the one .gdi in orig/, the Makefile's
 # GDI_IMAGE, and its tracks
-ifneq ($(filter dc-disc,$(MAKECMDGOALS)),)
+ifneq ($(filter dc-disc dc-pictures,$(MAKECMDGOALS)),)
 ifneq ($(FOUND),1)
 $(error dc-disc needs the disc's .gdi and its tracks in orig/, and orig/ holds $(FOUND) .gdi files)
 endif
 endif
-dc-disc: build/dc/manifest.txt build/gdi
+# the files of the disc that are no image's, as tools/disc.py's --file
+# takes them: with AICAFLOW, the sound driver
+DC_DISC_FILES = $(DC_AICAFLOW_DRIVER:%= --file $(DISC_DIR)/MASARU.DRV %)
+dc-disc: build/dc/manifest.txt build/gdi $(DC_AICAFLOW_DRIVER)
 	@$(call status,disc,build/dc/disc)
 	$(Q)rm -rf build/dc/disc build/dc/disc.partial
-	$(Q)python3 tools/disc.py $(call quoted,$(GDI_IMAGE)) build/dc/manifest.txt build/dc/disc
+	$(Q)$(python_cmd) tools/disc.py $(call quoted,$(GDI_IMAGE)) build/dc/manifest.txt build/dc/disc$(DC_DISC_FILES)
 
 # The census check. The link lays out 1ST_READ.BIN anew, so it waits for the
 # check. Its first pass, census.py --generated --disc, reads each decoded
@@ -659,7 +755,7 @@ dc-disc: build/dc/manifest.txt build/gdi
 # That pass reads the C sources' reads too, to tell which rows of census.txt
 # the first pass counts, and counts the others. The check can't run without
 # census.txt, which it names, so a deleted census.txt stops make
-MOTION_DECODED := $(patsubst SONICADV/%.PRS,build/gen/img/%.BIN,$(MOTIONS))
+MOTION_DECODED := $(patsubst $(DISC_DIR)/%.PRS,build/gen/img/%.BIN,$(MOTIONS))
 FIRST_READ_OBJ := $(call shc_image_obj,1st_read)
 CENSUSED := $(filter $(ASM_SRC),$(FIRST_READ_OBJ:build/%.obj=%.src)) \
 	$(filter $(READS),$(FIRST_READ_OBJ:build/%.obj=build/reads/%.d)) \
@@ -670,14 +766,14 @@ CENSUSED := $(filter $(ASM_SRC),$(FIRST_READ_OBJ:build/%.obj=%.src)) \
 dc_composed = $(if $(DC_REPLACED), $(subst :, ,$(DC_REPLACED:%=--replace %)))$(if \
 	$(DC_ADDED), $(subst :, ,$(DC_ADDED:%=--add %)))
 define dc_census
-$(Q)python3 tools/census.py --generated --disc
-$(Q)python3 tools/census.py --dc$(dc_composed)
+$(Q)$(python_cmd) tools/census.py --generated --disc
+$(Q)$(python_cmd) tools/census.py --dc$(dc_composed)
 $(Q)mkdir -p $(@D) && touch $@
 endef
-build/dc/census.ok: $(CENSUSED) $(MOTION_DECODED) $(DC_LINKED) config/1st_read/census.txt $(TABLES) \
+build/dc/census.ok: $(CENSUSED) $(MOTION_DECODED) $(DC_LINKED) $(call image_dir,1st_read)/census.txt $(TABLES) \
 		tools/census.py tools/content.py tools/stages.py tools/memory.py tools/bodies.py $(DATA_TOOLS) tools/gcclink.py tools/elf.py \
-		$$(call dc_recorded,config/1st_read/census.txt,dc_census)
-	@$(call status,census,config/1st_read/census.txt)
+		$$(call dc_recorded,$(call image_dir,1st_read)/census.txt,dc_census)
+	@$(call status,census,$(call image_dir,1st_read)/census.txt)
 	$(dc_census)
 
 # The import check. SHC's build links each of 1ST_READ.BIN's imports at the
@@ -702,22 +798,43 @@ build/dc/census.ok: $(CENSUSED) $(MOTION_DECODED) $(DC_LINKED) config/1st_read/c
 # and it names the record of the check's command, to which
 # config/dreamcast.mk gives its operands
 define dc_imports
-$(Q)python3 tools/imports.py --uses$(dc_composed)
+$(Q)$(python_cmd) tools/imports.py --uses$(dc_composed)
 $(Q)mkdir -p $(@D) && touch $@
 endef
 build/dc/imports.ok: $(C_FILES) $(foreach p,$(DC_PAIRS),$(lastword $(subst :, ,$p))) $(DC_HEADERS) \
 		$(wildcard engine/dc/sa1/*.c) \
 		build/headers.txt build/dc/headers.txt build/dc/pairs.txt $(TABLES) \
-		tools/imports.py $(CONFIG_TOOLS) tools/stages.py tools/csource.py tools/shc_object.py tools/layout.py \
+		tools/imports.py $(CONFIG_TOOLS) tools/stages.py $(C_TOOLS) tools/shc_object.py \
 		tools/bodies.py $$(call dc_recorded,build/dc/pairs.txt,dc_imports)
-	@$(call status,import,config/1st_read/imports.txt)
+	@$(call status,import,$(call image_dir,1st_read)/imports.txt)
 	$(dc_imports)
 
 # A body source's GCC object, one of DC_BODY_OBJ, waits for its bodies, as
 # its SHC object does. The Makefile's rule writes them from the disc by the
 # source's table of offsets and its reads, so they need no SHC
 DC_BODY_OBJ := $(BODY_C:%.c=build/dc/%.o)
+# CI can compile these sources against the matching build's placeholder
+# initializers too. Only dc-stubs uses these paths. Each command
+# records the include path, so the next disc build recompiles the source
+# against build/gen even when the disc files are older than its stub.
+ifneq ($(filter dc-stubs,$(DC_GOALS)),)
+# The port appends elements to two arrays. Their includes must end
+# with a complete element and a comma. Keep the matching stubs intact.
+DC_APPEND := build/dc/check/events
+$(call record,$(DC_APPEND)/ev0003/script/ev0003_flight.inc,{0}$(comma))
+$(call record,$(DC_APPEND)/shared/orbs/event_orbs_glow_normals.inc,{0}$(comma))
+$(DC_BODY_OBJ): private GAME_INC := $(DC_APPEND),$(STUB_INC)
+$(DC_BODY_OBJ): private SDK_INC := $(SDK_STUB_INC)
+$(DC_BODY_OBJ): private GD_INC := $(GD_STUB_INC)
+DC_SDK_SPLIT := $(filter $(MOVIE_SDK) $(SDK_ASMCODE_C),$(ASMCODE))
+$(filter $(DC_BODY_OBJ),$(DC_SDK_SPLIT:%.c=build/dc/%.o)): private ASMCODE_INC := $(SDK_STUB_INC)
+$(DC_BODY_OBJ): | stub-includes
+DC_STUB_OBJ := $(DC_BODY_OBJ)
+$(shell mkdir -p build/dc/check $(sort $(dir $(DC_STUB_OBJ))))
+dc-stubs: dc-check $(DC_STUB_OBJ)
+else
 $(DC_BODY_OBJ): build/dc/%.o: build/gen/%/bodies.txt
+endif
 
 # make dc-check builds make dc's objects that need no disc, so a host with
 # none builds them, and sums them, so two hosts can compare what they built.
@@ -737,17 +854,17 @@ $(DC_BODY_OBJ): build/dc/%.o: build/gen/%/bodies.txt
 DC_CHECKED := $(filter-out $(DC_BODY_OBJ) $(DC_CONTENT_OBJ),$(DC_OBJ))
 # DC_UNCHECKED is what make dc builds and make dc-check doesn't: the objects
 # of the body sources and of the contents, the census and the link.
-# DC_LINKING is this run's goals but dc-check: with none, the run is make
-# dc-check's alone. make makes the directory of each target whose record the
-# run keeps
-DC_UNCHECKED := $(filter-out $(DC_CHECKED),$(DC_OBJ)) build/dc/census.ok build/dc/manifest.txt
-DC_LINKING := $(filter-out dc-check,$(DC_GOALS))
+# DC_LINKING leaves out the two disc-free checks. Make needs a directory
+# for each target whose command it records, including the extra objects
+# for dc-stubs. Only DC_CHECKED goes into the sums.
+DC_UNCHECKED := $(filter-out $(DC_CHECKED) $(DC_STUB_OBJ),$(DC_OBJ)) build/dc/census.ok build/dc/manifest.txt
+DC_LINKING := $(filter-out dc-check dc-stubs,$(DC_GOALS))
 ifneq ($(DC_GOALS),)
-$(shell mkdir -p $(sort $(dir $(if $(DC_LINKING),$(DC_OBJ),$(DC_CHECKED)))) build/dc/check)
+$(shell mkdir -p $(sort $(dir $(if $(DC_LINKING),$(DC_OBJ),$(DC_CHECKED)) $(DC_AICAFLOW_DRIVER))) build/dc/check)
 endif
 dc-check: build/dc/imports.ok build/dc/check.txt $(READS) $(if $(BODY_C),build/dc/offsets.ok)
-	@$(call status,census,config/1st_read/census.txt)
-	$(Q)python3 tools/census.py
+	@$(call status,census,$(call image_dir,1st_read)/census.txt)
+	$(Q)$(python_cmd) tools/census.py
 
 # make dc-check reads each body source's table of offsets, one of the
 # Makefile's OFFSETS, which needs no SHC either. tools/offsets.py fails on a
@@ -762,10 +879,11 @@ ifneq ($(DC_GOALS),)
 $(call record,build/dc/offsets.txt,$(OFFSETS))
 endif
 define dc_offsets
-$(Q)python3 tools/offsets.py $(OFFSETS:offsets/%.txt=%.c)
+$(Q)$(python_cmd) tools/offsets.py $(sort $(BODY_C))
 $(Q)mkdir -p $(@D) && touch $@
 endef
-build/dc/offsets.ok: build/dc/offsets.txt $(OFFSETS) tools/offsets.py tools/tables.py tools/tool.py \
+build/dc/offsets.ok: build/dc/offsets.txt $(OFFSETS) tools/offsets.py tools/regions.py tools/csource.py \
+		tools/layout.py tools/tables.py tools/tool.py \
 		$$(call dc_recorded,build/dc/offsets.txt,dc_offsets)
 	@$(call status,offset,$(words $(OFFSETS)) tables)
 	$(dc_offsets)
@@ -828,13 +946,15 @@ SH_ELF_PREFIX := $(call quoted,$(CURDIR)/tools/sh-elf.part)
 # sh_elf_map's path must open it, where a symlink led to the checkout too. No
 # make that COMMAND runs inherits this make's flags, its jobserver among them,
 # and no configure a CFLAGS_FOR_TARGET, which would compile libgcc.a under
-# flags the receipt doesn't name.
+# flags the receipt doesn't name. Binutils takes REGION for a linker
+# script's memory region. A game region there leaves a bare jp, us or eu
+# after output sections, which ld rejects even for a link with no inputs.
 # SH_ELF_MAKE and SH_ELF_INSTALL run this make's own executable, $(MAKE). The
 # first builds a package with this make's -j, if it has one, and the second
 # installs it with one job. MAKEINFO=true keeps each from writing a manual,
 # which would need makeinfo
 sh_elf = (mkdir -p build/toolchain/$1.build && cd -P build/toolchain/$1.build && \
-	unset MAKEFLAGS MFLAGS MAKELEVEL CFLAGS_FOR_TARGET && $2) >> build/toolchain/$1.log 2>&1 || \
+	unset MAKEFLAGS MFLAGS MAKELEVEL REGION CFLAGS_FOR_TARGET && $2) >> build/toolchain/$1.log 2>&1 || \
 	(echo 'build/toolchain/$1.log: $1 failed'; false)
 SH_ELF_MAKE = $(MAKE) $(filter -j%,$(MAKEFLAGS))
 SH_ELF_INSTALL = $(MAKE)
@@ -861,18 +981,16 @@ tools/sh-elf/bin/sh-elf-gcc:
 	$(Q)rm -rf tools/sh-elf.src build/toolchain
 
 # Fetch the complete library by commit and verify each file against its hash.
-# The commit is three after upstream's v0.11.0. Two change AGENTS.md,
-# README.md and the documentation site alone, and the third (#97) changes one
-# line of shz_vector_sh4.inl.h, so that the second FIPR of shz_vec3_dot3 reads
-# the zero of its w lane in FR3. So the headers, the sources and the license
-# are v0.11.0's but for that line, and the tree carries no change to SH4ZAM.
-# With them the pin takes AGENTS.md, upstream's guide for coding agents, as
-# that commit has it. The guide is a document: the library's objects come from
+# Pin upstream's headers, sources and license by their individual hashes,
+# and with them AGENTS.md, upstream's guide for coding agents, as the
+# commit below has them. That commit is past v0.11.0 and includes YZX Euler
+# rotations, shz_fipr(), vec2 perps, SH4 debug asserts, and scalar/complex
+# FMA optimizations. The guide is a document: the library's objects come from
 # source/sh4/ and GCC searches include/, so no compile reads a file at the
 # pin's root. make fetches a file that is missing, and each of UNFETCHED
 # though it is in place. A file in place that is not UNFETCHED has no
 # prerequisite, so make leaves it and its date alone
-SH4ZAM_AT := https://raw.githubusercontent.com/gyrovorbis/sh4zam/4fb8aa074384826069528b5c767720c008f88c80
+SH4ZAM_AT := https://raw.githubusercontent.com/gyrovorbis/sh4zam/1707a39701429066c6eb5787d2dbe6670be27cb6
 # sh4zam_unlinked fails, naming each, where tools/sh4zam/ or a directory
 # under it is a link to a directory: a fetch would write through it to a
 # file outside tools/sh4zam/, and FETCHED's recipe would remove the link,

@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -16,6 +17,7 @@ import memory
 import support
 import test_ld
 from support import (A_TABLE, BODIES, BSDTAR, BUILT, CC, COMMANDS, COMPILERS, CURL, FOUND, GNU_TAR, HASH, HASHED, HOLD,
+                     LATER_REGION,
                      LIBLZMA, LINUX, MACS, MAKE, MEASURE, MOD_DATA, MODULE, MOTION, NO_ROWS, ORIGINALS, PINNED, RAN,
                      SEARCHED, STUB_SHC, WIBO, ZLIB, depends, host, listing, make, path_with_bin, placing,
                      settle, tabled)
@@ -165,8 +167,8 @@ GCC_NEEDS = {
     'build/reads/src/main.d': depends('build/reads/src/main.d', 'src/main.c'),
     # no name past the image, and no row in the census: census.py --dc reads 1ST_READ.BIN's GCC objects for a row of
     # symbols.txt that isn't placed, and here each object is a copy of its C
-    'config/1st_read/symbols.txt': '0x8c0101a0  main\n0x8c0101a4  shared\n',
-    'config/1st_read/census.txt': '',
+    'config/jp/1st_read/symbols.txt': '0x8c0101a0  main\n0x8c0101a4  shared\n',
+    'config/jp/1st_read/census.txt': '',
     **LINK,
 }
 # b.src as one function, b, whose @asm tag is abi
@@ -223,7 +225,7 @@ COMPRESSES = '#!/bin/sh\n[ "$1" = compress ] && { echo compressed; cat "$2"; } >
 # which give the census no number to explain, COMPRESSES as build/prskit, and CC as bin/cc, the host's C compiler,
 # which writes the reads. It holds no wibo and no release of SHC, no stamp or object of either, and no original
 CHECK_NEEDS = {**{path: text for path, text in GCC_NEEDS.items()
-                  if path.startswith(('sh-elf/', 'build/shckit', 'config/1st_read/'))},
+                  if path.startswith(('sh-elf/', 'build/shckit', 'config/jp/1st_read/'))},
                'build/prskit': COMPRESSES, 'build/tools/vendored.ok': '', 'bin/cc': CC}
 # a tree of whose objects make dc-check leaves two to make dc: a.c's, which takes a body from the disc, and the
 # content of mod, which has a gen/ range. It builds main.c's and b.src's, that of other.c, which DC_ADDED gives
@@ -232,7 +234,7 @@ CHECK_NEEDS = {**{path: text for path, text in GCC_NEEDS.items()
 A_BODY = 'static int a[1] = {\n#include "mod/a/a.inc"\n};\n'
 PARTLY_CHECKED = tabled({
     'modules/mod/a.c': A_BODY,
-    'config/mod/splits.txt': MODULE['config/mod/splits.txt'] + 'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n',
+    'config/jp/mod/splits.txt': MODULE['config/jp/mod/splits.txt'] + 'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n',
     **MOD_DATA, 'engine/dc/other.c': 'own other\n', 'config/dreamcast.mk': 'DC_ADDED := 1st_read:engine/dc/other.c\n',
     **LIBRARY, 'sh-elf/bin/sh-elf-ar': AR, 'tools/prskit/prskit.c': 'a library\n',
 })
@@ -245,11 +247,11 @@ SUMMED = ['build/dc/check/libsh4zam.a.prs', 'build/dc/check/prskit.c.prs', 'buil
 # the objects among them, which the inventory of make dc-check's objects lists
 SUMMED_OBJECTS = [path for path in SUMMED if path.endswith('.o')]
 # the line make dc-check prints as it runs the import check, which it does once a file the check reads changes
-IMPORT_LINE = '  import config/1st_read/imports.txt\n'
+IMPORT_LINE = '  import config/jp/1st_read/imports.txt\n'
 # the line make dc-check prints as it checks the tables of offsets of that many body sources against them
 CHECKS_TABLES = '  offset {} tables\n'.format
 # the line make dc-check prints as it runs the census, which it does on each run
-CENSUS_LINE = '  census config/1st_read/census.txt\n'
+CENSUS_LINE = '  census config/jp/1st_read/census.txt\n'
 # the lines make dc-check prints as it runs the import check, builds and sums them, checks a.c's table, and then
 # runs the census
 CHECKS = (IMPORT_LINE + '  gcc    src/main.c\n  gcc    engine/dc/other.c\n  gas    modules/mod/b.src\n'
@@ -501,7 +503,7 @@ class Downloads(unittest.TestCase):
         # sees one, and the receipt is as without them
         with self.toolchain() as (root, path):
             with open(root / 'bin/configure', 'a') as file:
-                file.write(f'echo "env ${{CFLAGS_FOR_TARGET-none}} ${{CPATH-none}} ${{C_INCLUDE_PATH-none}}" '
+                file.write(f'echo "env ${{REGION-none}} ${{CFLAGS_FOR_TARGET-none}} ${{CPATH-none}} ${{C_INCLUDE_PATH-none}}" '
                            f'>> {root / "ran.log"}\n')
             expected = receipt(root)
             with unittest.mock.patch.dict(os.environ, {'CFLAGS_FOR_TARGET': '-O0', 'CPATH': str(root / 'bin'),
@@ -510,7 +512,7 @@ class Downloads(unittest.TestCase):
                 status, output = make(root, 'tools/sh-elf/bin/sh-elf-gcc', path=path)
             self.assertEqual(status, 0, output)
             seen = [line for line in (root / 'ran.log').read_text().splitlines() if line.startswith('env ')]
-        self.assertEqual(seen, ['env none none none'] * 2)
+        self.assertEqual(seen, ['env none none none none'] * 2)
 
     def test_builds_the_toolchain_with_the_jobs_make_takes(self):
         # make() passes -j1 before the test's -j. Each make of the toolchain is this make's own executable, MAKE, and
@@ -858,6 +860,35 @@ class Downloads(unittest.TestCase):
         self.assertNotEqual(status, 0, output)
         self.assertIn('tools/sh4zam/a.hpp.part: FAILED\n', output)
 
+    def test_checks_the_old_linker_and_keeps_the_new_receipt_region_independent(self):
+        for args, env in [(('REGION=jp',), {}), ((), {'REGION': 'jp'})]:
+            with self.subTest(args), self.toolchain() as (root, path):
+                target = 'tools/sh-elf/bin/sh-elf-gcc'
+                with open(root / 'bin/configure', 'a') as script:
+                    script.write('test -z "${REGION+x}" || exit 1\n')
+                expected = receipt(root)
+                self.assertTrue(expected.startswith('clean-region-v1 '))
+                status, output = make(root, target, *args, path=path, env=env)
+                self.assertEqual(status, 0, output)
+                request = root / 'tools/sh-elf/request.txt'
+                self.assertEqual(request.read_text(), expected)
+                for name, data in LATER_REGION.items():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(data)
+                (root / 'build').rename(root / 'jp-build')
+                status, output = make(root, target, 'REGION=xx', path=path)
+                self.assertEqual(status, 0, output)
+                (root / 'build').rename(root / 'xx-build')
+                request.write_text(expected.split(' ', 1)[1])
+                linker = root / 'tools/sh-elf/bin/sh-elf-ld'
+                linker.write_text('#!/bin/sh\nexit 1\n')
+                linker.chmod(0o755)
+                status, output = make(root, target, path=path)
+                self.assertNotEqual(status, 0, output)
+                self.assertIn('failed a test link; remove tools/sh-elf', output)
+                linker.write_text('#!/bin/sh\ntest "$*" = "-EL -e 0 -o /dev/null -b binary tools/sh-elf/request.txt"\n')
+                self.assertEqual(make(root, target, path=path)[0], 0)
+
     def test_refuses_a_toolchain_built_from_another_request_and_leaves_it_in_place(self):
         # the build writes its receipt last: the sources, their lines of tools/SHA256SUMS, the host and the
         # configures' flags. It names the checkout by the word CURDIR where GCC's configure took its path, and holds
@@ -964,6 +995,127 @@ def receipt(root):
 
 
 class Gcc(unittest.TestCase):
+    def test_python_and_switches_across_stub_picture_and_audio_builds(self):
+        chosen = "Python's bin/python3"
+        script = '#!/bin/sh\necho "$0 $*" >> calls\nexec "' + sys.executable + '" "$@"\n'
+        switches = (ROOT / 'config/gcc.mk').read_text()
+        pictures = switches[switches.index('ifneq ($(filter dc-pictures,'):].split('endif', 1)[0] + 'endif\n'
+        files = {**CHECK_NEEDS, 'modules/mod/a.c': support.A_C, 'modules/mod/a.h': '', A_TABLE: NO_ROWS,
+                 'config/gcc.mk': GCC_MK + pictures, 'engine/dc/owner.c': 'owner\n',
+                 'config/dreamcast.mk': ('DC_ADDED := 1st_read:engine/dc/owner.c\nifneq ($(AICAFLOW),)\n'
+                                         'DC_ADDED += 1st_read:engine/dc/aicaflow/fx.c\nendif\n'),
+                 'engine/dc/aicaflow/fx.c': 'effects\n', 'engine/dc/aicaflow/imports.txt': '',
+                 'afx/driver/sh4/src/adx_sh4.s': DIVIDE, 'afx/firmware/aicaflow.drv': 'fw',
+                 'orig/disc.gdi': '', 'build/gdi': '#!/bin/sh\nmkdir -p "$3/SONICADV" && touch "$3/$4"\n',
+                 'tools/qsound.py': 'import sys, pathlib\npathlib.Path(sys.argv[3]).touch()\n',
+                 'tools/disc.py': 'import subprocess\nsubprocess.run(["helper"], check=True)\n',
+                 'bin/python3': '#!/bin/sh\nexit 91\n', chosen: script,
+                 'bin/helper': '#!/bin/sh\necho from-path\n', "Python's bin/helper": '#!/bin/sh\nexit 92\n',
+                 'build/verified/SONICADV/MOD.PRS.ok': '', 'build/gen/img/MOD.BIN': '',
+                 'tools/data.py': ("'stand in for the disc data'\nimport sys, pathlib\nif sys.argv[1:2] == ['--bodies']:\n"
+                                   "    pathlib.Path(sys.argv[-2]).mkdir(exist_ok=True, parents=True)\n"
+                                   "    pathlib.Path(sys.argv[-2], 'bodies.txt').touch()\n    sys.exit()\n" +
+                                   (ROOT / 'tools/data.py').read_text())}
+        with stood_in(files) as root:
+            def run(goal, *settings):
+                status, output = make(root, goal, 'SH_ELF=sh-elf', 'CC=bin/cc', f'PYTHON={root / chosen}',
+                                      *settings, path=path_with_bin(root))
+                self.assertEqual(status, 0, output)
+                if goal != 'dc-stubs':
+                    self.assertIn('from-path', output)
+                return output
+
+            body = root / 'build/dc/modules/mod/a.o.cmd'
+            owner = root / 'build/dc/engine/dc/owner.o.cmd'
+            effects = root / 'build/dc/engine/dc/aicaflow/fx.o.cmd'
+            run('dc-stubs')
+            self.assertIn('-Ibuild/stub/modules', body.read_text())
+            self.assertIn('gcc    modules/mod/a.c', run('dc-disc'))
+            self.assertIn('-Ibuild/gen/modules', body.read_text())
+            plain = owner.read_text()
+            self.assertIn('gcc    engine/dc/owner.c', run('dc-pictures'))
+            self.assertIn('-DOWNER_PICTURES', owner.read_text())
+            self.assertIn('gcc    engine/dc/owner.c', run('dc-disc'))
+            self.assertEqual(owner.read_text(), plain)
+            for flag in ('', 'AICAFLOW_REPORT', 'AICAFLOW_SFX_ONLY', ''):
+                output = run('dc-disc', 'AICAFLOW=afx', *([flag + '=1'] if flag else []))
+                self.assertIn('gcc    engine/dc/aicaflow/fx.c', output)
+                for option in ('AICAFLOW_REPORT', 'AICAFLOW_SFX_ONLY'):
+                    self.assertEqual('-D' + option in effects.read_text(), option == flag)
+            archive = root / 'build/dc/engine/dc/libdivide.a.cmd'
+            self.assertIn('adx_sh4.o', archive.read_text())
+            run('dc-disc')
+            self.assertNotIn('adx_sh4.o', archive.read_text())
+            calls = (root / 'calls').read_text()
+            for tool in ('regions.py --defines', 'data.py --texts', 'disc.py', 'qsound.py'):
+                self.assertIn(f'{root / chosen} tools/{tool}', calls)
+
+    def test_driver_tracks_the_current_image_and_its_tracks(self):
+        driver = 'build/dc/SONICADV/MASARU.DRV'
+        extract = ('#!/bin/sh\nmkdir -p "$3/SONICADV" && cp "$(cat "$2")" "$3/$4"\n')
+        pack = ("import sys\nfrom pathlib import Path\n"
+                "Path(sys.argv[3]).write_bytes(Path(sys.argv[1]).read_bytes() + Path(sys.argv[2]).read_bytes())\n")
+        with stood_in({'build/gdi': extract, 'orig/a.gdi': 'a', 'a': 'one', 'b': 'two',
+                       'afx/firmware/aicaflow.drv': 'fw', 'tools/qsound.py': pack}) as root:
+            (root / 'build/gdi').chmod(0o755)
+
+            def build(expected, repacked=True):
+                status, output = make(root, driver, 'AICAFLOW=afx', 'SH_ELF=sh-elf', 'CC=true')
+                self.assertEqual(status, 0, output)
+                self.assertEqual('  qsound ' in output, repacked, output)
+                self.assertEqual((root / driver).read_text(), 'fw' + expected)
+
+            build('one')
+            build('one', False)
+            (root / 'orig/a.gdi').unlink()
+            (root / 'orig/b.gdi').write_text('b')
+            build('two')
+            (root / 'b').write_text('new')
+            build('new')
+            build('new', False)
+
+    def test_aicaflow_assembles_its_adx_decoder_into_the_wrappers_archive_and_changes_nothing_without_it(self):
+        # the decoder's object comes from the checkout AICAFLOW names, and the archive holds it after the wrappers'.
+        # Without AICAFLOW make names neither, and the archive's command is as it was. The link takes the imports
+        # of what only an AICAFLOW build links from the tree's engine/dc/aicaflow/imports.txt
+        kernel = 'aicaflow/driver/sh4/src/adx_sh4.s'
+        with stood_in({kernel: DIVIDE, 'engine/dc/aicaflow/imports.txt': ''}) as root:
+            status, plain = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
+            self.assertEqual(status, 0, plain)
+            status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf', 'AICAFLOW=aicaflow')
+            self.assertEqual(status, 0, output)
+        archive = 'sh-elf/bin/sh-elf-ar rcsD build/dc/engine/dc/libdivide.a build/dc/engine/dc/divide.o'
+        self.assertIn(f'{archive}\n', plain)
+        self.assertNotIn('adx_sh4', plain)
+        self.assertIn(f'--little -o build/dc/aicaflow/adx_sh4.o {kernel}\n', output)
+        self.assertIn(f'{archive} build/dc/aicaflow/adx_sh4.o\n', output)
+        # the decoder's C and its caller's alone see AICAFLOW_ADX: no source of this tree is either
+        self.assertNotIn('-DAICAFLOW_ADX', output)
+        self.assertIn('build/dc/sdk/sofdec/adx_dcda.o build/dc/sdk/sofdec/adx_xpnd.o: private GCCFLAGS += '
+                      '-DAICAFLOW_ADX\n',
+                      (ROOT / 'dc.mk').read_text())
+
+    def test_aicaflow_builds_a_later_region_too(self):
+        # a later region's Sofdec rotates its rings by mwSndAdjustBuf, which engine/dc/aicaflow/mw_afx.c has too
+        with stood_in({**LATER_REGION, 'aicaflow/driver/sh4/src/adx_sh4.s': DIVIDE,
+                       'engine/dc/aicaflow/imports.txt': ''}) as root:
+            status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf', 'AICAFLOW=aicaflow', 'REGION=xx')
+        self.assertEqual(status, 0, output)
+        self.assertIn('build/dc/aicaflow/adx_sh4.o', output)
+
+    def test_python_changes_no_command_s_record(self):
+        # a record holds python3 whatever PYTHON names, so a build that sets PYTHON builds nothing again
+        with stood_in() as root:
+            records = []
+            for settings in ((), (f'PYTHON={sys.executable}',)):
+                status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf', *settings)
+                self.assertEqual(status, 0, output)
+                records.append({path.relative_to(root): path.read_text() for path in root.rglob('*.cmd')})
+        self.assertTrue(any('python3 tools/' in text for text in records[0].values()))
+        self.assertEqual(records[0], records[1])
+        self.assertIn(f"'{sys.executable}' tools/", output)
+        self.assertNotIn('python3 tools/', output)
+
     def test_compiles_each_c_source_and_assembles_each_src_file(self):
         with stood_in() as root:
             status, output = make(root, 'dc', 'SH_ELF=sh-elf', 'CC=true')
@@ -971,7 +1123,7 @@ class Gcc(unittest.TestCase):
             self.assertEqual(output, '  gcc    src/main.c\n  gcc    modules/mod/a.c\n  gas    modules/mod/b.src\n'
                                      '  gas    engine/dc/divide.s\n  ar     build/dc/sh4zam/libsh4zam.a\n'
                                      '  ar     build/dc/engine/dc/libdivide.a\n'
-                                     '  census config/1st_read/census.txt\n  import config/1st_read/imports.txt\n'
+                                     '  census config/jp/1st_read/census.txt\n  import config/jp/1st_read/imports.txt\n'
                                      '  link   build/dc/link\n')
             for obj in ('src/main.o', 'modules/mod/a.o', 'modules/mod/b.o'):
                 self.assertTrue((root / 'build/dc' / obj).exists(), obj)
@@ -1095,7 +1247,7 @@ class Gcc(unittest.TestCase):
                 status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
                 self.assertNotEqual(status, 0, output)
                 self.assertIn(f'{entry}: an entry of DC_REPLACED, and not P.src:C or P.c:C, P.src a .src file an image '
-                              "places, P.c one of ASMCODE's and C a C source.  Stop.", output)
+                              "places, P.c one of ASMCODE's or DC_ABSENT's and C a C source.  Stop.", output)
                 # only make dc's goals check it
                 status, output = make(root, '-n', 'check')
                 self.assertEqual(status, 0, output)
@@ -1104,7 +1256,7 @@ class Gcc(unittest.TestCase):
         # each object lies under build/dc/ at its source's path. tools/spec.py takes it as one of its image's own,
         # and the census reads its source as its image's. more.c is NONMATCHING_C's, which no SHC route takes
         files = {'engine/dc/other.c': 'own other\n', 'modules/mod/more.c': 'own more\n',
-                 'config/compilers.mk': f'{COMPILERS}NONMATCHING_C := modules/mod/more.c\n',
+                 'config/jp/compilers.mk': f'{COMPILERS}NONMATCHING_C := modules/mod/more.c\n',
                  'config/dreamcast.mk': 'DC_ADDED := 1st_read:engine/dc/other.c mod:modules/mod/more.c\n'}
         with stood_in(files) as root:
             status, output = make(root, 'dc', 'SH_ELF=sh-elf', 'CC=true')
@@ -1327,11 +1479,11 @@ class Gcc(unittest.TestCase):
         named = [line for line in (ROOT / 'dc.mk').read_text().splitlines()
                  if 'GCC_LTO' in line and not line.startswith('#')]
         self.assertEqual(named[0], '$(DC_LTO_OBJ): private GCCFLAGS += $(GCC_LTO)')
-        self.assertIn("$(Q)SH_ELF=$(SH_ELF) python3 tools/ld.py --lto='$(GCC_LTO_LINK)' build/dc/link/spec.txt "
+        self.assertIn("$(Q)SH_ELF=$(SH_ELF) $(python_cmd) tools/ld.py --lto='$(GCC_LTO_LINK)' build/dc/link/spec.txt "
                       'build/dc/link', named[1:])
         for line in named[1:]:
             with self.subTest(line=line):
-                self.assertRegex(line, r"^\t?\$\(Q\)SH_ELF=\$\(SH_ELF\) python3 tools/\w+\.py --lto='\$\(GCC_LTO_LINK\)' "
+                self.assertRegex(line, r"^\t?\$\(Q\)SH_ELF=\$\(SH_ELF\) \$\(python_cmd\) tools/\w+\.py --lto='\$\(GCC_LTO_LINK\)' "
                                        r'[^$]*$')
         named = [line.split()[0] for line in (ROOT / 'config/gcc.mk').read_text().splitlines()
                  if re.search(whole, line) and not line.startswith('#')]
@@ -1407,7 +1559,7 @@ class Gcc(unittest.TestCase):
         # writes them. make dc-check links nothing
         with stood_in() as root:
             for goals in (('dc-order', 'dc'), ('dc', 'dc-order'), ('dc-order', 'dc-disc'),
-                          ('dc-order', 'build/dc/manifest.txt')):
+                          ('dc-order', 'dc-pictures'), ('dc-order', 'build/dc/manifest.txt')):
                 with self.subTest(goals=goals):
                     status, output = make(root, '-n', *goals, 'SH_ELF=sh-elf')
                     self.assertNotEqual(status, 0, output)
@@ -1442,7 +1594,7 @@ class Gcc(unittest.TestCase):
     def test_links_again_once_the_heat_or_the_record_of_the_warm_rows_order_changes_joins_or_leaves(self):
         # both are tables of 1ST_READ.BIN's, so the link, which holds itself to them, runs again, and nothing compiles
         link = "python3 tools/ld.py --lto='' build/dc/link/spec.txt build/dc/link\n"
-        tables = {'config/1st_read/heat.txt': 'frames  1\n', 'config/1st_read/order.txt': ''}
+        tables = {'config/jp/1st_read/heat.txt': 'frames  1\n', 'config/jp/1st_read/order.txt': ''}
         for changed in tables:
             with self.subTest(changed), self.built(tables) as root:
                 self.assertNotIn(link, make(root, '-n', 'dc', 'SH_ELF=sh-elf', 'CC=true')[1])
@@ -1457,7 +1609,7 @@ class Gcc(unittest.TestCase):
     def test_links_again_once_a_kernel_row_an_import_s_provider_or_the_linker_changes(self):
         # the kernel table and the import tables are tables, and the linker's stamp holds its hash. An edit to a table
         # compiles nothing again, unless a source joins or leaves the kernel tables' rows, as LinkTime holds
-        tables = {'config/1st_read/kernel.txt': '', 'config/1st_read/imports.txt': ''}
+        tables = {'config/jp/1st_read/kernel.txt': '', 'config/jp/1st_read/imports.txt': ''}
         link = "python3 tools/ld.py --lto='' build/dc/link/spec.txt build/dc/link\n"
         for changed in (*tables, 'config/imports.txt', 'sh-elf/bin/sh-elf-ld'):
             with self.subTest(changed), self.built(tables) as root:
@@ -1583,11 +1735,11 @@ class Gcc(unittest.TestCase):
         # source's reads, on the range's C and on body.c's bodies.txt, which stands for its body. It depends on no
         # reads and no bodies.txt of mod's a.c, which takes a body too
         body = 'static int a[1] = {{\n#include "{}/a.inc"\n}};\n'.format
-        files = {'config/1st_read/splits.txt': (MODULE['config/1st_read/splits.txt']
+        files = {'config/jp/1st_read/splits.txt': (MODULE['config/jp/1st_read/splits.txt']
                                                 + 'src/body.c  P  0x8c0101b0  0x8c0101c0\n'
                                                 'src/hero.src  P  0x8c0101c0  0x8c0101d0\n'
                                                 'gen/1st_read/d_8c1755e0.c  D  0x8c1755e0  0x8c1755f0\n'),
-                 'config/1st_read/data.txt': '0x8c1755e0  words[4]\n', 'src/body.c': body('body'), 'src/hero.src': '',
+                 'config/jp/1st_read/data.txt': '0x8c1755e0  words[4]\n', 'src/body.c': body('body'), 'src/hero.src': '',
                  'modules/mod/a.c': body('mod/a')}
         with stood_in(tabled(files)) as root:
             status, output = make(root, '-n', '-p', 'dc', 'SH_ELF=sh-elf')
@@ -1610,7 +1762,7 @@ class Gcc(unittest.TestCase):
                 self.assertNotIn('shc.exe', output)
                 self.assertEqual(make(root, 'SH_ELF=sh-elf', 'CC=true', 'build/dc/census.ok', uname=uname),
                                  (0, '  gcc    modules/mod/a.c\n  gas    modules/mod/b.src\n  gcc    src/main.c\n'
-                                     '  census config/1st_read/census.txt\n'))
+                                     '  census config/jp/1st_read/census.txt\n'))
                 self.assertTrue((root / 'build/dc/census.ok').exists())
                 self.assertFalse((root / 'ran').exists())
 
@@ -1621,7 +1773,7 @@ class Gcc(unittest.TestCase):
         # listing its bodies don't read. With bodies, a.c has its table of offsets, which make check holds too
         full = 'shc.exe modules/mod/a.c -objectfile=build/modules/mod/a.obj'
         for case, source, reads in (('object', '', full), ('stub', '#include "mod/a/a.inc"\n', STUB_SHC)):
-            files = {'config/1st_read/imports.txt': 'a_init  mod\n', 'modules/mod/a.c': source}
+            files = {'config/jp/1st_read/imports.txt': 'a_init  mod\n', 'modules/mod/a.c': source}
             with self.subTest(case), stood_in(tabled(files)) as root:
                 status, output = make(root, '-n', 'check')
                 self.assertEqual(status, 0, output)
@@ -1650,7 +1802,7 @@ class Gcc(unittest.TestCase):
                 self.assertEqual(output.splitlines()[1:], ['python3 tools/imports.py --uses',
                                                            'mkdir -p build/dc && touch build/dc/imports.ok'])
                 self.assertEqual(make(root, 'build/dc/imports.ok', 'SH_ELF=sh-elf', uname=uname),
-                                 (0, '  import config/1st_read/imports.txt\n'))
+                                 (0, '  import config/jp/1st_read/imports.txt\n'))
                 self.assertTrue((root / 'build/dc/imports.ok').exists())
                 self.assertEqual(make(root, 'build/dc/imports.ok', 'SH_ELF=sh-elf', uname=uname),
                                  (0, f"{Path(MAKE).name}: 'build/dc/imports.ok' is up to date.\n"))
@@ -1659,7 +1811,7 @@ class Gcc(unittest.TestCase):
         # each check depends on its tool and on each module of tools/ the tool imports, directly or through another.
         # The link depends on the tools of its stages and their modules alike, and the content of mod, whose gen/
         # range has it written, on tools/content.py and its modules
-        files = {'config/mod/splits.txt': MODULE['config/mod/splits.txt'] + 'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n',
+        files = {'config/jp/mod/splits.txt': MODULE['config/jp/mod/splits.txt'] + 'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n',
                  **MOD_DATA}
         with stood_in(files) as root:
             status, output = make(root, '-n', '-p', 'dc', 'SH_ELF=sh-elf')
@@ -1676,7 +1828,7 @@ class Gcc(unittest.TestCase):
     def test_checks_and_splits_a_source_again_once_a_tool_its_rule_runs_imports_changes(self):
         # b.src's object, and that of main.c, which tools/inline.py splits, depend on each tool their rules run and
         # each module of tools/ the tool imports, as the census does
-        files = {'config/compilers.mk': FOUND, 'src/main.c': inline()}
+        files = {'config/jp/compilers.mk': FOUND, 'src/main.c': inline()}
         with stood_in(files) as root:
             status, output = make(root, '-n', '-p', 'dc', 'SH_ELF=sh-elf')
         self.assertEqual(status, 0, output[-3000:])
@@ -1690,16 +1842,16 @@ class Gcc(unittest.TestCase):
     def test_runs_the_checks_and_the_link_again_once_a_table_goes_and_stops_once_census_txt_goes(self):
         # build/tables.txt lists the tables, so a deletion reruns what reads them, as an edit does; the census can't
         # run without census.txt, which it names
-        with self.built({'config/1st_read/uses.txt': ''}) as root:
-            (root / 'config/1st_read/uses.txt').unlink()
+        with self.built({'config/jp/1st_read/uses.txt': ''}) as root:
+            (root / 'config/jp/1st_read/uses.txt').unlink()
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
             self.assertEqual(status, 0, output)
             for check in ('python3 tools/census.py --dc', 'python3 tools/imports.py', 'python3 tools/publish.py '):
                 self.assertIn(check, output)
-            (root / 'config/1st_read/census.txt').unlink()
+            (root / 'config/jp/1st_read/census.txt').unlink()
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
         self.assertNotEqual(status, 0, output)
-        self.assertIn("No rule to make target 'config/1st_read/census.txt', needed by 'build/dc/census.ok'", output)
+        self.assertIn("No rule to make target 'config/jp/1st_read/census.txt', needed by 'build/dc/census.ok'", output)
 
     def test_runs_the_import_check_again_once_a_file_of_the_engine_s_that_c_includes_changes(self):
         # the check follows the includes of the C it reads into each directory of the engine's a compile searches, as
@@ -1732,7 +1884,7 @@ class Gcc(unittest.TestCase):
                     self.assertIn(f' -c -o build/dc/{obj} ', output)
 
     def test_reads_optimize_0_of_a_source_s_shc_flags_alone(self):
-        files = {'config/compilers.mk': COMPILERS + 'build/dc/modules/mod/a.o: GAME += -optimize=0 -noinline\n'}
+        files = {'config/jp/compilers.mk': COMPILERS + 'build/dc/modules/mod/a.o: GAME += -optimize=0 -noinline\n'}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
         self.assertEqual(status, 0, output)
@@ -1741,12 +1893,25 @@ class Gcc(unittest.TestCase):
         self.assertNotIn('-O0', compiled['build/dc/src/main.o'])
         self.assertNotIn('-noinline', compiled['build/dc/modules/mod/a.o'])
 
+    def test_ignores_shc_optimize_0_for_sources_named_in_gcc_ignore_shc_o0(self):
+        files = {
+            'config/jp/compilers.mk': COMPILERS + 'build/dc/modules/mod/a.o: GAME += -optimize=0\n'
+                                                  'build/dc/src/main.o: GAME += -optimize=0\n',
+            'config/gcc.mk': GCC_MK + 'GCC_IGNORE_SHC_O0 := modules/mod/a.c\n',
+        }
+        with stood_in(files) as root:
+            status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
+        self.assertEqual(status, 0, output)
+        compiled = compiles(output)
+        self.assertNotIn('-O0', compiled['build/dc/modules/mod/a.o'])
+        self.assertIn('-O0', compiled['build/dc/src/main.o'])
+
     def test_gives_a_gcc_object_the_flags_own_adds_to_its_source(self):
-        # config/compilers.mk's own(), called as it is for src/system/binary.c's -optimize=0
-        own = ''.join(line for line in (ROOT / 'config/compilers.mk').read_text().splitlines(True)
+        # config/jp/compilers.mk's own(), called as it is for src/system/binary.c's -optimize=0
+        own = ''.join(line for line in (ROOT / 'config/jp/compilers.mk').read_text().splitlines(True)
                       if line.startswith('own ='))
         self.assertTrue(own)
-        with stood_in({'config/compilers.mk': COMPILERS + own + '$(call own,modules/mod/a,-optimize=0)\n'}) as root:
+        with stood_in({'config/jp/compilers.mk': COMPILERS + own + '$(call own,modules/mod/a,-optimize=0)\n'}) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
         self.assertEqual(status, 0, output)
         compiled = compiles(output)
@@ -1755,9 +1920,9 @@ class Gcc(unittest.TestCase):
 
     def test_names_the_gcc_object_beside_each_source_given_a_flag_make_dc_reads(self):
         # of SHC's flags, GCC reads -optimize=0 alone, as -O0, and the float pass reads -fpu=single, -double=float and
-        # -aggressive=2. So each line of config/compilers.mk that gives a source's object one of them names its GCC
+        # -aggressive=2. So each line of config/jp/compilers.mk that gives a source's object one of them names its GCC
         # object too. So does each line that sets an object's RUNTIME, which can take -fpu=single away
-        text = (ROOT / 'config/compilers.mk').read_text()
+        text = (ROOT / 'config/jp/compilers.mk').read_text()
         lines = text.replace('\\\n', ' ').splitlines()
         read = ('-optimize=0', '-fpu=single', '-double=float', '-aggressive=2', 'RUNTIME :=')
         settings = [line.split(':')[0].split() for line in lines
@@ -1772,7 +1937,7 @@ class Gcc(unittest.TestCase):
         # GCC compiles each route's source as it is, whatever release builds it and whatever -fpu=single,
         # -double=float or -aggressive=2 its flags give, and the float pass reads the content alone. Each release
         # builds a source here with a float flag and one without, and a.c takes -aggressive=2 too. Each line that gives
-        # a source a flag names its GCC object too, as config/compilers.mk's lines do. p.c and q.c are patched, and g.c
+        # a source a flag names its GCC object too, as config/jp/compilers.mk's lines do. p.c and q.c are patched, and g.c
         # is grafted with o.c as its donor, from which GCC compiles no object. Of those, all but p.c hold inline
         # assembly, as i.c does
         double = ' '.join(f'build/sdk/ninja/{name}.obj build/dc/sdk/ninja/{name}.o' for name in 'pqig')
@@ -1782,7 +1947,7 @@ class Gcc(unittest.TestCase):
                'build/sdk/shinobi/ov.obj build/dc/sdk/shinobi/ov.o: SDK += -fpu=single',
                'RUNTIME_C := sdk/runtime/r.c sdk/runtime/w.c', 'RUNTIME := -cpu=sh4',
                'build/sdk/runtime/r.obj build/dc/sdk/runtime/r.o: RUNTIME += -fpu=single',
-               'R32_C := sdk/shinobi/gd.c sdk/sofdec/adx.c',
+               'GD_C := sdk/shinobi/gd.c sdk/sofdec/adx.c',
                'build/sdk/shinobi/gd.obj build/dc/sdk/shinobi/gd.o: SDK += -fpu=single',
                'PATCHED_C := sdk/ninja/p.c sdk/ninja/q.c', 'PATCHES := align-pool',
                'GRAFTED_C := sdk/ninja/g.c', 'DONOR_C := sdk/ninja/o.c', f'{double}: SDK += -double=float')
@@ -1792,9 +1957,9 @@ class Gcc(unittest.TestCase):
                   'sofdec/adx', 'ninja/p', 'ninja/i', 'ninja/q', 'ninja/g')
         rows = ''.join(f'sdk/{source}.c  P  0x0c9000{at:02x}  0x0c9000{at + 8:02x}\n'
                        for source, at in zip(placed, range(0x40, 0x100, 8)))
-        files = {'config/compilers.mk': compilers, **{f'sdk/{source}.c': '' for source in placed},
+        files = {'config/jp/compilers.mk': compilers, **{f'sdk/{source}.c': '' for source in placed},
                  **{f'sdk/ninja/{name}.c': inline(name) for name in 'iqgo'},
-                 'config/mod/splits.txt': (MODULE['config/mod/splits.txt'] + rows
+                 'config/jp/mod/splits.txt': (MODULE['config/jp/mod/splits.txt'] + rows
                                            + 'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n'), **MOD_DATA}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
@@ -1817,9 +1982,9 @@ class Gcc(unittest.TestCase):
             self.assertTrue(own, obj)
             # no route compiles a source of LOADER.BIN's SDK unless LOADER_SDK names it
             loader = f'LOADER_SDK := {source}\n' if source.startswith('loader/sdk/') else ''
-            rows = MODULE['config/mod/splits.txt'] + f'{source}  P  0x0c900040  0x0c900050\n'
-            files = {'config/compilers.mk': COMPILERS + loader, 'config/gcc.mk': GCC_MK + own, source: '',
-                     'config/mod/splits.txt': rows}
+            rows = MODULE['config/jp/mod/splits.txt'] + f'{source}  P  0x0c900040  0x0c900050\n'
+            files = {'config/jp/compilers.mk': COMPILERS + loader, 'config/gcc.mk': GCC_MK + own, source: '',
+                     'config/jp/mod/splits.txt': rows}
             with self.subTest(source), stood_in(files) as root:
                 status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
                 self.assertEqual(status, 0, output)
@@ -1828,14 +1993,14 @@ class Gcc(unittest.TestCase):
                 self.assertNotIn('-fdata-sections', compiled['build/dc/modules/mod/a.o'])
 
     def test_splits_a_source_with_inline_assembly_from_its_c_and_compiles_the_c(self):
-        files = {'config/compilers.mk': FOUND, 'src/main.c': inline()}
+        files = {'config/jp/compilers.mk': FOUND, 'src/main.c': inline()}
         with stood_in(files) as root:
             status, output = make(root, 'dc', 'SH_ELF=sh-elf', 'CC=true')
             self.assertEqual(status, 0, output)
             self.assertEqual(output, '  gcc    modules/mod/a.c\n  gcc    src/main.c (split)\n  gas    modules/mod/b.src\n'
                                      '  gas    engine/dc/divide.s\n  ar     build/dc/sh4zam/libsh4zam.a\n'
                                      '  ar     build/dc/engine/dc/libdivide.a\n'
-                                     '  census config/1st_read/census.txt\n  import config/1st_read/imports.txt\n'
+                                     '  census config/jp/1st_read/census.txt\n  import config/jp/1st_read/imports.txt\n'
                                      '  link   build/dc/link\n')
             # the stand-in GCC copies the C to the object, and the translator the text
             self.assertIn('__asm__(".include \\"build/dc/src/main_inline.s\\""', (root / 'build/dc/src/main.o').read_text())
@@ -1854,7 +2019,7 @@ class Gcc(unittest.TestCase):
 
     def test_compiles_the_c_dc_replaced_gives_a_source_of_inline_assembly_in_its_place(self):
         # engine/dc/main.c replaces src/main.c, whose functions are inline bodies, so nothing splits it
-        files = {'config/compilers.mk': FOUND, 'src/main.c': inline(), 'engine/dc/main.c': 'own main\n',
+        files = {'config/jp/compilers.mk': FOUND, 'src/main.c': inline(), 'engine/dc/main.c': 'own main\n',
                  'config/dreamcast.mk': 'DC_REPLACED := src/main.c:engine/dc/main.c\n'}
         with stood_in(files) as root:
             status, output = make(root, 'dc', 'SH_ELF=sh-elf', 'CC=true')
@@ -1868,7 +2033,7 @@ class Gcc(unittest.TestCase):
         # the non-matching side defines main in C. The split leaves an empty text, which shckit refuses, so it
         # translates none
         guarded = '#ifdef NONMATCHING\nvoid main(void)\n{\n}\n#else\n' + inline() + '#endif\n'
-        with stood_in({'config/compilers.mk': FOUND, 'src/main.c': guarded}) as root:
+        with stood_in({'config/jp/compilers.mk': FOUND, 'src/main.c': guarded}) as root:
             status, output = make(root, 'dc', 'SH_ELF=sh-elf', 'CC=true')
             self.assertEqual(status, 0, output)
             self.assertIn('  gcc    src/main.c (split)\n', output)
@@ -1878,7 +2043,7 @@ class Gcc(unittest.TestCase):
         # text, as its stand-in here does a split's. The split translates no text, and the C includes none
         block = ('#ifdef NONMATCHING\n#else\n/* @asm open: 8 bytes reserved */\n#pragma asm\n        .RES.B      8\n'
                  '        ;\n#pragma endasm\n#endif\n')
-        files = {'config/compilers.mk': FOUND, 'src/main.c': 'void main(void)\n{\n}\n\n' + block,
+        files = {'config/jp/compilers.mk': FOUND, 'src/main.c': 'void main(void)\n{\n}\n\n' + block,
                  'build/shckit': ('#!/bin/sh\n[ "$1" = translate ] && [ "$2" = -o ] || exit 1\n'
                                   'case $4 in *_inline.src) [ -s "$4" ] || exit 1 ;; esac\ncp "$4" "$3"\n')}
         with stood_in(files) as root:
@@ -1891,7 +2056,7 @@ class Gcc(unittest.TestCase):
     def test_compiles_a_split_source_with_each_function_in_a_section_of_its_own(self):
         # tools/inline.py lets a body branch to one of its file's C functions. The branch lands right only where the
         # function starts a section of its own
-        files = {'config/compilers.mk': FOUND, 'config/gcc.mk': GCC_MK + gccflags(), 'src/main.c': inline()}
+        files = {'config/jp/compilers.mk': FOUND, 'config/gcc.mk': GCC_MK + gccflags(), 'src/main.c': inline()}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
         self.assertEqual(status, 0, output)
@@ -1913,9 +2078,9 @@ class Gcc(unittest.TestCase):
         # and a float's <= and >= hold where a NaN comes in, as SHC's do
         rows = ''.join(f'{source}  P  0x0c9000{at:02x}  0x0c9000{at + 8:02x}\n'
                        for source, at in (('sdk/ninja/d.c', 0x40), ('sdk/shinobi/ov.c', 0x50)))
-        files = {'config/compilers.mk': FOUND + 'R26_C := sdk/shinobi/ov.c\n', 'config/gcc.mk': GCC_MK + gccflags(),
+        files = {'config/jp/compilers.mk': FOUND + 'R26_C := sdk/shinobi/ov.c\n', 'config/gcc.mk': GCC_MK + gccflags(),
                  'sdk/ninja/d.c': '',
-                 'sdk/shinobi/ov.c': '', 'config/mod/splits.txt': MODULE['config/mod/splits.txt'] + rows}
+                 'sdk/shinobi/ov.c': '', 'config/jp/mod/splits.txt': MODULE['config/jp/mod/splits.txt'] + rows}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
         self.assertEqual(status, 0, output)
@@ -1926,9 +2091,9 @@ class Gcc(unittest.TestCase):
 
     def test_splits_the_grafted_source_and_builds_no_object_of_its_donor(self):
         # each holds an inline body. Only SHC's object of the grafted source holds the donor's functions
-        files = {'config/compilers.mk': (COMPILERS + 'GRAFTED_C := sdk/ninja/g.c\nDONOR_C := sdk/ninja/d.c\n' +
+        files = {'config/jp/compilers.mk': (COMPILERS + 'GRAFTED_C := sdk/ninja/g.c\nDONOR_C := sdk/ninja/d.c\n' +
                                          FOUND[len(COMPILERS):]),
-                 'config/mod/splits.txt': MODULE['config/mod/splits.txt'] + 'sdk/ninja/g.c  P  0x0c900040  0x0c900050\n',
+                 'config/jp/mod/splits.txt': MODULE['config/jp/mod/splits.txt'] + 'sdk/ninja/g.c  P  0x0c900040  0x0c900050\n',
                  'sdk/ninja/g.c': inline('g'), 'sdk/ninja/d.c': inline('d')}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
@@ -1942,13 +2107,13 @@ class Gcc(unittest.TestCase):
     def test_takes_an_abi_function_only_where_its_object_names_its_contract(self):
         # b.src's function and main.c's body each fail without a contract, as does a contract that names neither
         cases = {
-            'b': ({'modules/mod/b.src': ABI, 'config/mod/symbols.txt': MODULE['config/mod/symbols.txt'] + '0x0c900020  b\n'},
+            'b': ({'modules/mod/b.src': ABI, 'config/jp/mod/symbols.txt': MODULE['config/jp/mod/symbols.txt'] + '0x0c900020  b\n'},
                   COMPILERS, 'modules/mod/b.src:6', 'modules/mod/b.o'),
             'main': ({'src/main.c': inline(tag='abi: stack-written, MOV R4,R15 at 0x8c0101a0 sets the stack pointer')},
                      FOUND, 'src/main.c:2', 'src/main.o'),
         }
         for name, (files, compilers, where, obj) in cases.items():
-            with self.subTest(name), stood_in({**files, 'config/compilers.mk': compilers}) as root:
+            with self.subTest(name), stood_in({**files, 'config/jp/compilers.mk': compilers}) as root:
                 status, output = make(root, 'dc', 'SH_ELF=sh-elf', 'CC=true')
                 self.assertNotEqual(status, 0, output)
                 self.assertIn(f'tags: {where}: {name}: its @asm tag is abi, and no --contract names it\n', output)
@@ -1997,7 +2162,7 @@ class Gcc(unittest.TestCase):
                     with self.subTest(uname, goal=goal, flags=flags), stood_in({**files, **disc}) as root:
                         status, output = make(root, *flags, goal, 'SH_ELF=sh-elf', 'CC=true', uname=uname)
                         self.assertEqual(status, 2, output)
-                        self.assertRegex(output, r"Makefile:\d+: \*\*\* offsets/modules/mod/a\.txt: missing; it "
+                        self.assertRegex(output, r"Makefile:\d+: \*\*\* offsets/jp/modules/mod/a\.txt: missing; it "
                                                  r"records where modules/mod/a\.c's data sits in the original\. make "
                                                  r'offsets writes it on x86 Linux; a renamed source takes a git mv; '
                                                  r'see TOOLCHAIN\.md#stub-and-full-builds\.  Stop\.\n\Z')
@@ -2007,26 +2172,26 @@ class Gcc(unittest.TestCase):
 
     def test_searches_the_include_directories_shc_searches(self):
         # a movie SDK member with inline assembly, the loader's own code, and patched sources with inline assembly
-        # under sdk/ and src/. Each searches include directories other than its route's, which config/compilers.mk,
+        # under sdk/ and src/. Each searches include directories other than its route's, which config/jp/compilers.mk,
         # the Makefile or dc.mk gives it. 1ST_READ.BIN places the four, and n.c, which searches the game's, so each
         # has reads, which search what SHC and GCC do. A body source's reads search what its stub does: those of
         # a.c, of s.c, an SDK member, and of t.c, a patched source
-        loader = ''.join(line for line in (ROOT / 'config/compilers.mk').read_text().splitlines(True)
+        loader = ''.join(line for line in (ROOT / 'config/jp/compilers.mk').read_text().splitlines(True)
                          if line.startswith('$(LOADER_C:%.c=build/%.obj) $(LOADER_C:%.c=build/dc/%.o) '
                                             '$(LOADER_C:%.c=build/reads/%.d): GAME_INC'))
         self.assertTrue(loader)
         bodies = {f'{stub}.c': f'static int a[1] = {{\n#include "{stub.split("/", 1)[1]}/a.inc"\n}};\n'
                   for stub in ('modules/mod/a', 'sdk/ninja/s', 'sdk/ninja/t')}
-        files = {'config/compilers.mk': (COMPILERS + 'MOVIE_SDK := modules/movie/sdk/m.c\nLOADER_C := loader/l.c\n'
+        files = {'config/jp/compilers.mk': (COMPILERS + 'MOVIE_SDK := modules/movie/sdk/m.c\nLOADER_C := loader/l.c\n'
                                          'PATCHED_C := sdk/ninja/p.c src/q.c sdk/ninja/t.c\nPATCHES := align-pool\n' +
                                          FOUND[len(COMPILERS):] + loader),
-                 'config/1st_read/splits.txt': (MODULE['config/1st_read/splits.txt'] +
+                 'config/jp/1st_read/splits.txt': (MODULE['config/jp/1st_read/splits.txt'] +
                                                 'modules/movie/sdk/m.c  P  0x8c0101b0  0x8c0101c0\n'
                                                 'loader/l.c  P  0x8c0101c0  0x8c0101d0\n'
                                                 'sdk/ninja/p.c  P  0x8c0101d0  0x8c0101e0\n'
                                                 'src/q.c  P  0x8c0101e0  0x8c0101f0\n'
                                                 'src/n.c  P  0x8c0101f0  0x8c010200\n'),
-                 'config/mod/splits.txt': (MODULE['config/mod/splits.txt'] +
+                 'config/jp/mod/splits.txt': (MODULE['config/jp/mod/splits.txt'] +
                                            'sdk/ninja/s.c  P  0x0c900040  0x0c900050\n'
                                            'sdk/ninja/t.c  P  0x0c900060  0x0c900070\n'),
                  'modules/movie/sdk/m.c': inline('m'), 'loader/l.c': '', 'sdk/ninja/p.c': inline('p'),
@@ -2073,7 +2238,7 @@ class Gcc(unittest.TestCase):
                       if line.startswith('build/dc/gen/%/content.o: private GCCFLAGS += '))
         self.assertTrue(own)
         files = {'config/gcc.mk': GCC_MK + own, **MOD_DATA,
-                 'config/mod/splits.txt': MODULE['config/mod/splits.txt'] + 'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n'}
+                 'config/jp/mod/splits.txt': MODULE['config/jp/mod/splits.txt'] + 'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n'}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
         self.assertEqual(status, 0, output)
@@ -2104,8 +2269,8 @@ class Gcc(unittest.TestCase):
     def test_fetches_sh4zam_s_files_before_an_r26_content_replacement_or_sh4zam_compile(self):
         # an R26 member, a gen/ range, whose image then has a content, a replacement and one of SH4ZAM's are in
         # place. tools/SHA256SUMS lists SH4ZAM's LICENSE, which is missing, beside that source
-        files = {'config/compilers.mk': COMPILERS + 'R26_C := sdk/shinobi/ov.c\n', 'sdk/shinobi/ov.c': '',
-                 'config/mod/splits.txt': (MODULE['config/mod/splits.txt'] + 'sdk/shinobi/ov.c  P  0x0c900040  0x0c900050\n'
+        files = {'config/jp/compilers.mk': COMPILERS + 'R26_C := sdk/shinobi/ov.c\n', 'sdk/shinobi/ov.c': '',
+                 'config/jp/mod/splits.txt': (MODULE['config/jp/mod/splits.txt'] + 'sdk/shinobi/ov.c  P  0x0c900040  0x0c900050\n'
                                            'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n'), **MOD_DATA,
                  'engine/dc/b.c': '', **B_REPLACED, 'tools/sh4zam/source/sh4/a.c': '',
                  'tools/SHA256SUMS': f'{HASH}  tools/sh4zam/LICENSE\n{HASH}  tools/sh4zam/source/sh4/a.c\n'}
@@ -2139,7 +2304,7 @@ class Gcc(unittest.TestCase):
                 self.assertIn(compile_, output)
 
     def test_splits_a_source_again_whose_split_c_is_gone(self):
-        files = {'config/compilers.mk': FOUND, 'src/main.c': inline()}
+        files = {'config/jp/compilers.mk': FOUND, 'src/main.c': inline()}
         with self.built(files) as root:
             (root / 'build/dc/src/main.d').write_text(depends('build/dc/src/main.o', 'build/dc/src/main.c'))
             settle(root)
@@ -2182,7 +2347,7 @@ class Gcc(unittest.TestCase):
         # runs again wherever one builds
         c_objects = {'src/main.o', 'modules/mod/a.o', 'modules/mod/c.o', 'sh4zam/sh4/a.o'}
         edits = [*((f'a comment in {path}', path, lambda text: f'{text}\n# another\n', set(), False)
-                   for path in ('Makefile', 'config/compilers.mk', 'dc.mk', 'config/gcc.mk', 'config/dreamcast.mk')),
+                   for path in ('Makefile', 'config/jp/compilers.mk', 'dc.mk', 'config/gcc.mk', 'config/dreamcast.mk')),
                  ('GCCFLAGS', 'config/gcc.mk', lambda text: f'{text}GCCFLAGS += -DANOTHER\n', c_objects, True),
                  ("a.o's own flags", 'config/gcc.mk',
                   lambda text: f'{text}build/dc/modules/mod/a.o: private GCCFLAGS += -DANOTHER\n',
@@ -2194,10 +2359,10 @@ class Gcc(unittest.TestCase):
                   {'modules/mod/b.o', 'sh4zam/sh4/b.o', 'engine/dc/divide.o'}, True),
                  ("the division's archive", 'dc.mk',
                   lambda text: text.replace('rcsD $@ $(DC_DIVIDE_OBJ)', 'rcsDv $@ $(DC_DIVIDE_OBJ)'), set(), True),
-                 ("GAME's -optimize=0", 'config/compilers.mk',
+                 ("GAME's -optimize=0", 'config/jp/compilers.mk',
                   lambda text: text.replace('GAME := -cpu=sh4', 'GAME := -cpu=sh4 -optimize=0'),
                   {'src/main.o', 'modules/mod/a.o'}, True),
-                 ("GAME's -speed, which GCC doesn't read", 'config/compilers.mk',
+                 ("GAME's -speed, which GCC doesn't read", 'config/jp/compilers.mk',
                   lambda text: text.replace('GAME := -cpu=sh4', 'GAME := -cpu=sh4 -speed'), set(), False),
                  ("gcc's text", 'dc.mk', lambda text: text.replace('-fdiagnostics-plain-output -MD',
                                                                      '-fdiagnostics-plain-output -MMD'),
@@ -2399,7 +2564,7 @@ class LinkTime(unittest.TestCase):
         own = ''.join(line for line in (ROOT / 'config/gcc.mk').read_text().splitlines(True)
                       if line.startswith('build/dc/gen/%/content.o: private GCCFLAGS += '))
         files = {'config/gcc.mk': GCC_MK + GCC_LTO + own, **MOD_DATA,
-                 'config/mod/splits.txt': (MODULE['config/mod/splits.txt']
+                 'config/jp/mod/splits.txt': (MODULE['config/jp/mod/splits.txt']
                                            + 'gen/mod/d_0c900180.c  D  0x0c900180  0x0c900200\n')}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
@@ -2425,12 +2590,12 @@ class LinkTime(unittest.TestCase):
         files = {**{f'engine/dc/{name}.c': '' for name in added}, 'engine/dc/b.c': '',
                  'config/dreamcast.mk': (B_REPLACED['config/dreamcast.mk'] + 'DC_ADDED := '
                                          + ' '.join(f'1st_read:engine/dc/{name}.c' for name in added) + '\n'),
-                 'config/1st_read/kernel.txt': ('draw    engine/dc/kernel.c  step\nwindow  draw  4\n'
+                 'config/jp/1st_read/kernel.txt': ('draw    engine/dc/kernel.c  step\nwindow  draw  4\n'
                                                 'window  draw  4  1\nover    draw  draw\nover    draw  draw  mod\n'
                                                 'warm    engine/dc/warm.c    step\ndata    engine/dc/data.c    datum\n'
                                                 'last    engine/dc/last.c\ncold    engine/dc/cold.c  # src/main.c\n'
                                                 '# cold  engine/dc/free.c\n'),
-                 'config/mod/kernel.txt': 'pieces  modules/mod/b.src  b\nwarm    modules/mod/a.c    a_init\n',
+                 'config/jp/mod/kernel.txt': 'pieces  modules/mod/b.src  b\nwarm    modules/mod/a.c    a_init\n',
                  'config/gcc.mk': GCC_MK + GCC_LTO}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
@@ -2449,7 +2614,7 @@ class LinkTime(unittest.TestCase):
         # which fails on such a pair: config/gcc.mk's GCC_APART names it, and its object keeps its own code
         files = {'engine/dc/apart.c': '', 'engine/dc/free.c': '',
                  'config/dreamcast.mk': 'DC_ADDED := 1st_read:engine/dc/apart.c 1st_read:engine/dc/free.c\n',
-                 'config/1st_read/kernel.txt': '',
+                 'config/jp/1st_read/kernel.txt': '',
                  'config/gcc.mk': GCC_MK + GCC_LTO + 'GCC_APART := engine/dc/apart.c\n'}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
@@ -2467,7 +2632,7 @@ class LinkTime(unittest.TestCase):
         # again once its entry joins or leaves, with no cleaning, and an entry that names no C make dc compiles stops
         # make
         apart = {'config/gcc.mk': GCC_MK + GCC_LTO + 'GCC_APART := engine/dc/b.c\n'}
-        files = {'engine/dc/b.c': '', 'config/1st_read/kernel.txt': '', **B_REPLACED, **apart}
+        files = {'engine/dc/b.c': '', 'config/jp/1st_read/kernel.txt': '', **B_REPLACED, **apart}
         with stood_in(files) as root:
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf', 'CC=true')
             self.assertEqual(status, 0, output)
@@ -2494,7 +2659,7 @@ class LinkTime(unittest.TestCase):
         # object carries the code depends on whether a row names its source, so each C object depends on
         # build/dc/rows.txt, the record of the sources the rows name, and compiles again once one joins or leaves: an
         # incremental build then compiles each object as a clean one does
-        tables = {'config/1st_read/kernel.txt': '', 'config/mod/kernel.txt': 'warm  modules/mod/a.c  a_init\n',
+        tables = {'config/jp/1st_read/kernel.txt': '', 'config/jp/mod/kernel.txt': 'warm  modules/mod/a.c  a_init\n',
                   'config/gcc.mk': GCC_MK + GCC_LTO}
 
         def clean(edited):
@@ -2510,12 +2675,12 @@ class LinkTime(unittest.TestCase):
             self.assertEqual((root / 'build/dc/rows.txt').read_text(), 'modules/mod/a.c\n')
             settle(root)
             # another function of the same source, a comment, and a window
-            edited = {'config/mod/kernel.txt': 'warm  modules/mod/a.c  a_start  # another\nwindow  pieces  4\n'}
-            (root / 'config/mod/kernel.txt').write_text(edited['config/mod/kernel.txt'])
+            edited = {'config/jp/mod/kernel.txt': 'warm  modules/mod/a.c  a_start  # another\nwindow  pieces  4\n'}
+            (root / 'config/jp/mod/kernel.txt').write_text(edited['config/jp/mod/kernel.txt'])
             status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf', 'CC=true')
             self.assertEqual((status, compiles(output)), (0, {}), output)
-            for edited in ({'config/mod/kernel.txt': ''},
-                           {'config/mod/kernel.txt': '', 'config/1st_read/kernel.txt': 'cold  src/main.c\n'}):
+            for edited in ({'config/jp/mod/kernel.txt': ''},
+                           {'config/jp/mod/kernel.txt': '', 'config/jp/1st_read/kernel.txt': 'cold  src/main.c\n'}):
                 with self.subTest(edited):
                     for path, text in edited.items():
                         (root / path).write_text(text)
@@ -2532,8 +2697,8 @@ class LinkTime(unittest.TestCase):
             # with the record gone, nothing says which rows the objects were compiled under, so each compiles again,
             # whether or not a row left with it: main.c's object, built under its cold row, is none a clean build
             # of the tables without the row holds
-            for edited in ({'config/mod/kernel.txt': '', 'config/1st_read/kernel.txt': 'cold  src/main.c\n'},
-                           {'config/mod/kernel.txt': '', 'config/1st_read/kernel.txt': ''}):
+            for edited in ({'config/jp/mod/kernel.txt': '', 'config/jp/1st_read/kernel.txt': 'cold  src/main.c\n'},
+                           {'config/jp/mod/kernel.txt': '', 'config/jp/1st_read/kernel.txt': ''}):
                 with self.subTest(gone=edited):
                     (root / 'build/dc/rows.txt').unlink()
                     for path, text in edited.items():
@@ -2586,6 +2751,34 @@ class LinkTime(unittest.TestCase):
 
 
 class Check(unittest.TestCase):
+    def test_dc_stubs_compiles_body_sources_without_changing_the_sums(self):
+        with self.checked() as root:
+            sums = root / 'build/dc/check.txt'
+            before = sums.read_bytes()
+            status, output = make(root, 'dc-stubs', 'SH_ELF=sh-elf', 'CC=bin/cc')
+            self.assertEqual(status, 0, output)
+            self.assertIn('gcc    modules/mod/a.c', output)
+            command = (root / 'build/dc/modules/mod/a.o.cmd').read_text()
+            self.assertIn('-Ibuild/stub/modules', command)
+            self.assertNotIn('-Ibuild/gen/modules', command)
+            self.assertEqual(sums.read_bytes(), before)
+            self.assertFalse((root / 'build/gen/mod/content.c').exists())
+            self.assertEqual(make(root, 'dc-stubs', 'SH_ELF=sh-elf', 'CC=bin/cc'), (0, CENSUS_LINE))
+            status, output = make(root, 'dc-stubs', 'dc', 'SH_ELF=sh-elf', 'CC=bin/cc')
+            self.assertNotEqual(status, 0)
+            self.assertIn('make dc-stubs takes no other goal', output)
+
+    def test_the_disc_build_replaces_an_object_compiled_with_stubs(self):
+        with stood_in({**CHECK_NEEDS, **PARTLY_CHECKED}) as root:
+            status, output = make(root, 'dc-stubs', 'SH_ELF=sh-elf', 'CC=bin/cc')
+            self.assertEqual(status, 0, output)
+            settle(root)
+            target = 'build/dc/modules/mod/a.o'
+            status, output = make(root, '-n', target, 'SH_ELF=sh-elf', 'CC=bin/cc')
+            self.assertEqual(status, 0, output)
+            self.assertIn('-Ibuild/gen/modules', compiles(output)[target])
+            self.assertNotIn('-Ibuild/stub/modules', compiles(output)[target])
+
     def test_builds_and_sums_what_make_dc_builds_with_neither_the_disc_nor_shc_on_any_host(self):
         # orig/ is empty, and the tree holds no wibo, no release of SHC and no stamp of either. make dc-check compiles
         # or assembles each of make dc's objects but a.c's and mod's content, and archives SH4ZAM's. build/prskit
@@ -2649,7 +2842,7 @@ class Check(unittest.TestCase):
         # main.c comes to hold a number for RAM past the image, which no row of the census explains. make dc-check
         # checks the imports again, compiles and sums main.c's object, and then fails, naming the number. It fails on
         # the next run too, which builds nothing, and passes once a row explains the number
-        unexplained = 'census: src/main.c:1: 0x0cc00080, which no row of config/1st_read/census.txt explains\n'
+        unexplained = 'census: src/main.c:1: 0x0cc00080, which no row of config/jp/1st_read/census.txt explains\n'
         with self.checked() as root:
             (root / 'src/main.c').write_text('int far = 0x0cc00080;\n')
             for built in (IMPORT_LINE + '  gcc    src/main.c\n  sums   build/dc/check.txt\n', ''):
@@ -2657,7 +2850,7 @@ class Check(unittest.TestCase):
                 self.assertEqual(status, 2, output)
                 self.assertRegex(output, rf'\A{re.escape(built + CENSUS_LINE + unexplained)}.*: \*\*\* '
                                          r'\[dc\.mk:\d+: dc-check\] Error 1\n\Z')
-            (root / 'config/1st_read/census.txt').write_text('src/main.c  0x0cc00080  1  data  the reason\n')
+            (root / 'config/jp/1st_read/census.txt').write_text('src/main.c  0x0cc00080  1  data  the reason\n')
             status, output = self.check(root)
             self.assertEqual((status, output[-len(CENSUS_LINE):]), (0, CENSUS_LINE), output)
 
@@ -2665,7 +2858,7 @@ class Check(unittest.TestCase):
         # a table records nothing of its source's text. a.c changes, in a token SHC compiles too: make dc-check
         # checks the imports again, reads no table again, and passes. A table with a row that isn't one fails,
         # naming the row, on that run and the next, and one that reads passes again. On Linux as on a Mac
-        unread = 'offsets: offsets/modules/mod/a.txt:1: not a row: KIND NAME SECTION OFFSET SIZE\n'
+        unread = 'offsets: offsets/jp/modules/mod/a.txt:1: not a row: KIND NAME SECTION OFFSET SIZE\n'
         for uname in (LINUX, *MACS):
             with self.subTest(uname), checkout({**SEARCHED, **CHECK_NEEDS, **PARTLY_CHECKED}) as root:
                 settle(root)
@@ -2688,11 +2881,11 @@ class Check(unittest.TestCase):
         for uname in (LINUX, *MACS):
             with self.subTest(uname), checkout({**SEARCHED, **CHECK_NEEDS, **PARTLY_CHECKED}) as root:
                 settle(root)
-                (root / A_TABLE).rename(root / 'offsets/modules/mod/z.txt')
+                (root / A_TABLE).rename(root / 'offsets/jp/modules/mod/z.txt')
                 for flags in ((), ('-n',)):
                     status, output = make(root, *flags, 'dc-check', 'SH_ELF=sh-elf', 'CC=bin/cc', uname=uname)
                     self.assertEqual(status, 2, output)
-                    self.assertRegex(output, r"Makefile:\d+: \*\*\* offsets/modules/mod/a\.txt: missing; it records "
+                    self.assertRegex(output, r"Makefile:\d+: \*\*\* offsets/jp/modules/mod/a\.txt: missing; it records "
                                              r"where modules/mod/a\.c's data sits in the original\. make offsets "
                                              r'writes it on x86 Linux; a renamed source takes a git mv; see '
                                              r'TOOLCHAIN\.md#stub-and-full-builds\.  Stop\.\n\Z')
@@ -2720,12 +2913,12 @@ class Check(unittest.TestCase):
                     self.assertIn(CHECKS_TABLES(1), output)
                     settle(root)
             (root / 'src/main.c').write_text('static int a[2] = {\n#include "main/a.inc"\n};\n')
-            (root / 'offsets/src').mkdir()
-            (root / 'offsets/src/main.txt').write_text('datum  a  D  0x00000000\n')
+            (root / 'offsets/jp/src').mkdir()
+            (root / 'offsets/jp/src/main.txt').write_text('datum  a  D  0x00000000\n')
             settle(root)
             status, output = self.check(root)
             self.assertEqual(status, 2, output)
-            self.assertIn(CHECKS_TABLES(2) + 'offsets: offsets/src/main.txt:1: not a row: KIND NAME SECTION OFFSET '
+            self.assertIn(CHECKS_TABLES(2) + 'offsets: offsets/jp/src/main.txt:1: not a row: KIND NAME SECTION OFFSET '
                           'SIZE\n', output)
 
     def test_sums_again_once_an_object_changes_leaves_or_joins_and_builds_nothing_otherwise(self):
@@ -2749,8 +2942,8 @@ class Check(unittest.TestCase):
             settle(root)
             body = 'static int a[1] = {\n#include "main/a.inc"\n};\n'
             (root / 'src/main.c').write_text(body)
-            (root / 'offsets/src').mkdir()
-            (root / 'offsets/src/main.txt').write_text(NO_ROWS)
+            (root / 'offsets/jp/src').mkdir()
+            (root / 'offsets/jp/src/main.txt').write_text(NO_ROWS)
             self.assertEqual(self.check(root), (0, IMPORT_LINE + '  sums   build/dc/check.txt\n' + CHECKS_TABLES(2)
                                                    + CENSUS_LINE))
             self.assertEqual((root / 'build/dc/check.txt').read_text(),
@@ -2840,21 +3033,21 @@ class Check(unittest.TestCase):
             self.assertEqual(self.check(root)[0], 0)
             settle(root)
             status, output = make(root, 'dc', 'SH_ELF=sh-elf', 'CC=bin/cc')
-            self.assertEqual((status, output), (0, '  census config/1st_read/census.txt\n  link   build/dc/link\n'))
+            self.assertEqual((status, output), (0, '  census config/jp/1st_read/census.txt\n  link   build/dc/link\n'))
 
     def test_fails_on_an_import_or_a_use_of_one_that_nothing_holds_before_it_builds_on_any_host(self):
         # 1ST_READ.BIN takes a_init from mod, and main.c's main calls it for no stage, with no row of uses.txt: a
         # use the matching build can't tell from one of another image's a_init. Or it takes stray, whose address
         # no row of mod's splits.txt holds. make dc-check fails on either as it starts, naming it, with nothing
         # compiled and no sums, on Linux as on a Mac. With the use's row, or without the import, it passes
-        use = {'config/1st_read/imports.txt': 'a_init  mod\n', 'src/main.c': 'void main(void)\n{\n    a_init();\n}\n'}
-        stray = {'config/1st_read/imports.txt': 'stray  mod\n',
-                 'config/mod/symbols.txt': MODULE['config/mod/symbols.txt'] + '0x0c900050  stray\n'}
-        cases = (('use', use, 'src/main.c:3: main names a_init, which config/1st_read/imports.txt:1 takes from mod, '
-                              'for no stage this source gives it, and config/1st_read/uses.txt gives it no row for '
-                              'mod', {'config/1st_read/uses.txt': 'src/main.c  main  mod  a reason\n'}),
-                 ('import', stray, 'config/1st_read/imports.txt:1: stray: no row of config/mod/splits.txt holds '
-                                   '0x0c900050', {'config/1st_read/imports.txt': ''}))
+        use = {'config/jp/1st_read/imports.txt': 'a_init  mod\n', 'src/main.c': 'void main(void)\n{\n    a_init();\n}\n'}
+        stray = {'config/jp/1st_read/imports.txt': 'stray  mod\n',
+                 'config/jp/mod/symbols.txt': MODULE['config/jp/mod/symbols.txt'] + '0x0c900050  stray\n'}
+        cases = (('use', use, 'src/main.c:3: main names a_init, which config/jp/1st_read/imports.txt:1 takes from mod, '
+                              'for no stage this source gives it, and config/jp/1st_read/uses.txt gives it no row for '
+                              'mod', {'config/jp/1st_read/uses.txt': 'src/main.c  main  mod  a reason\n'}),
+                 ('import', stray, 'config/jp/1st_read/imports.txt:1: stray: no row of config/jp/mod/splits.txt holds '
+                                   '0x0c900050', {'config/jp/1st_read/imports.txt': ''}))
         for uname in (LINUX, *MACS):
             for case, files, problem, held in cases:
                 with self.subTest(uname, case=case), \
@@ -2862,7 +3055,7 @@ class Check(unittest.TestCase):
                     settle(root)
                     status, output = make(root, 'dc-check', 'SH_ELF=sh-elf', 'CC=bin/cc', uname=uname)
                     self.assertEqual(status, 2, output)
-                    self.assertEqual(output.splitlines()[:2], ['  import config/1st_read/imports.txt',
+                    self.assertEqual(output.splitlines()[:2], ['  import config/jp/1st_read/imports.txt',
                                                                f'imports: {problem}'])
                     self.assertNotIn('  gcc ', output)
                     for unmade in ('build/dc/imports.ok', 'build/dc/src/main.o', 'build/dc/check.txt'):
@@ -2877,11 +3070,11 @@ class Check(unittest.TestCase):
         # give. A change to one runs the check again, as does a header or a table that joins or leaves, through the
         # inventories, and a new date for either makefile doesn't. With nothing changed, make dc-check checks nothing
         check = '\npython3 tools/imports.py --uses --add 1st_read engine/dc/other.c\n'
-        files = {'src/main.h': '', 'engine/dc/other.h': '', 'config/1st_read/uses.txt': ''}
+        files = {'src/main.h': '', 'engine/dc/other.h': '', 'config/jp/1st_read/uses.txt': ''}
         with self.checked(files) as root:
             self.assertNotIn('tools/imports.py', self.planned(root))
             for changed in ('src/main.c', 'src/main.h', 'modules/mod/a.c', 'engine/dc/other.c', 'engine/dc/other.h',
-                            'config/1st_read/uses.txt', 'config/mod/symbols.txt', 'tools/imports.py',
+                            'config/jp/1st_read/uses.txt', 'config/jp/mod/symbols.txt', 'tools/imports.py',
                             'tools/stages.py', 'dc.mk', 'config/dreamcast.mk'):
                 with self.subTest(changed=changed):
                     os.utime(root / changed)
@@ -2890,13 +3083,13 @@ class Check(unittest.TestCase):
                     self.assertNotIn('tools/imports.py', self.planned(root))
             # a file that joins is dated as the check's other sources are, before the check last passed
             dated = (root / 'src/main.c').stat().st_mtime
-            for joined in ('src/joined.h', 'engine/dc/joined.h', 'config/mod/joined.txt'):
+            for joined in ('src/joined.h', 'engine/dc/joined.h', 'config/jp/mod/joined.txt'):
                 with self.subTest(joined=joined):
                     (root / joined).write_text('')
                     os.utime(root / joined, (dated, dated))
                     self.assertIn(check, self.planned(root))
                     settle(root)
-            for left in ('src/main.h', 'engine/dc/other.h', 'config/1st_read/uses.txt'):
+            for left in ('src/main.h', 'engine/dc/other.h', 'config/jp/1st_read/uses.txt'):
                 with self.subTest(left=left):
                     (root / left).unlink()
                     self.assertIn(check, self.planned(root))
@@ -2964,7 +3157,7 @@ class Sums(unittest.TestCase):
                 self.assertEqual(status, 0, output)
                 settle(root)
                 (root / 'config/gcc.mk').write_text(broken)
-                self.assertEqual(make(root, *goals, 'CC=true'), (0, f'  sums   {count} files match SHA256SUMS\n'))
+                self.assertEqual(make(root, *goals, 'CC=true'), (0, f'  sums   {count} files match config/jp/SHA256SUMS\n'))
                 status, output = make(root, '-n', 'dc', 'SH_ELF=sh-elf')
                 self.assertNotEqual(status, 0, output)
                 self.assertRegex(output, r"\Aconfig/gcc\.mk:\d+: \*\*\* unterminated call to function 'call': "
@@ -2990,8 +3183,8 @@ class Starts(unittest.TestCase):
         # A starts row of one output section has as many fields as a last or cold row, and one of two as many as a
         # kernel or warm row, and neither names a source
         for starts in ('starts  .data', 'starts  .rodata  .data'):
-            tables = {'config/1st_read/kernel.txt': f'draw  modules/mod/a.c  f\n{starts}\n',
-                      'config/mod/kernel.txt': 'packed\n'}
+            tables = {'config/jp/1st_read/kernel.txt': f'draw  modules/mod/a.c  f\n{starts}\n',
+                      'config/jp/mod/kernel.txt': 'packed\n'}
             with self.subTest(starts), stood_in(tables) as root:
                 status, output = make(root, '-pqn', 'dc', 'SH_ELF=sh-elf', 'CC=true')
                 self.assertIn(status, (0, 1), output[-3000:])

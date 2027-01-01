@@ -181,7 +181,7 @@ GUIDE = 'GUIDE.md'
 FILES = {
     'tools/SHA256SUMS': f'# {SHCKIT} {PIN}\n',
     GUIDE: '# Guide\n\n## Build\n\n## Tags\n\n```sh\n# a comment\n```\n\n### Tags\n',
-    'config/a/splits.txt': '',
+    'config/jp/a/splits.txt': '',
 }
 
 
@@ -220,7 +220,7 @@ class Citations(unittest.TestCase):
         files = {
             'README.md': (f'[Tags]({GUIDE}#tags-1), [Build](./{GUIDE}#build), [tables](config/) and [up](#read-me), '
                           f'[rules]({SHCKIT}/blob/{PIN}/docs/inspect.md)\n\n# Read me\n\n[guide]: {GUIDE}#guide\n'),
-            'docs/NOTES.md': f'# Notes\n\n[back](../{GUIDE}#build), [tables](/config/a/splits.txt) and [here](#notes)\n'
+            'docs/NOTES.md': f'# Notes\n\n[back](../{GUIDE}#build), [tables](/config/jp/a/splits.txt) and [here](#notes)\n'
                              '`[not a link](GONE.md)`\n',
             'Makefile': (f'# see {GUIDE}#tags, as {SHCKIT}/blob/{PIN}/docs/{GUIDE}#nowhere says\n'
                          f'# shckit is vendored from {SHCKIT}/tree/{PIN}.\n'),
@@ -233,7 +233,7 @@ class Citations(unittest.TestCase):
         # feed starts no line, and a byte that isn't UTF-8 cites nothing
         files = {
             'README.md': (f'[gone](GONE.md), [build]({GUIDE}#biuld) and [top](#nowhere)\n'
-                          f'[Tags]({GUIDE}#tags-2), [fill](config/a/splits.txt#fill) and `{GUIDE}#guid`\n'
+                          f'[Tags]({GUIDE}#tags-2), [fill](config/jp/a/splits.txt#fill) and `{GUIDE}#guid`\n'
                           f'```text\n[not a link](GONE.md), see {GUIDE}#nowhere\n```\n\n[old]: OLD.md\n'
                           f'`tools/SHA256SUMS` pins the tools, as [Hashes]({GUIDE}#hashes) says\n'),
             'Makefile': f'# see {GUIDE}#Build and gone/{GUIDE}#build\n',
@@ -246,7 +246,7 @@ class Citations(unittest.TestCase):
             f'README.md:1: {GUIDE}#biuld: no heading of {GUIDE} has this anchor',
             'README.md:1: #nowhere: no heading of README.md has this anchor',
             f'README.md:2: {GUIDE}#tags-2: no heading of {GUIDE} has this anchor',
-            'README.md:2: config/a/splits.txt#fill: config/a/splits.txt is not Markdown, so no heading has this anchor',
+            'README.md:2: config/jp/a/splits.txt#fill: config/jp/a/splits.txt is not Markdown, so no heading has this anchor',
             f'README.md:2: {GUIDE}#guid: no heading of {GUIDE} has this anchor',
             f'README.md:4: {GUIDE}#nowhere: no heading of {GUIDE} has this anchor',
             'README.md:7: OLD.md: git tracks no OLD.md',
@@ -260,7 +260,7 @@ class Citations(unittest.TestCase):
 
     def test_a_link_into_sh4zam_names_the_commit_the_port_fetches(self):
         # a link to the repository alone names no commit, and dc.mk's own line names the commit it pins
-        files = {'PORTS.md': f'[SH4ZAM]({SH4ZAM}/tree/{PIN}), [its guide]({SH4ZAM}/blob/{PIN}/AGENTS.md) and '
+        files = {'GCC.md': f'[SH4ZAM]({SH4ZAM}/tree/{PIN}), [its guide]({SH4ZAM}/blob/{PIN}/AGENTS.md) and '
                              f'[its home]({SH4ZAM})\n',
                  PORT: f'# SH4ZAM, from {SH4ZAM}\n{PINNED}'}
         self.assertEqual(check(files), [])
@@ -268,8 +268,8 @@ class Citations(unittest.TestCase):
         # make reads the line indented as well
         for line in (PINNED.replace(PIN, other), '  ' + PINNED.replace(PIN, other)):
             self.assertEqual(check({**files, PORT: line}), [
-                f'PORTS.md:1: {SH4ZAM}/tree/{PIN}: dc.mk pins sh4zam at {other}',
-                f'PORTS.md:1: {SH4ZAM}/blob/{PIN}/AGENTS.md: dc.mk pins sh4zam at {other}'])
+                f'GCC.md:1: {SH4ZAM}/tree/{PIN}: dc.mk pins sh4zam at {other}',
+                f'GCC.md:1: {SH4ZAM}/blob/{PIN}/AGENTS.md: dc.mk pins sh4zam at {other}'])
         # a tree with no such line pins nothing, and a branch or a short hash is no pin
         self.assertEqual(check({**files, PORT: '# no pin\n'}), [])
         for ref in ('main', PIN[:7]):
@@ -279,9 +279,9 @@ class Citations(unittest.TestCase):
         forms = (f'{SH4ZAM}/commit/{{0}}', f'{raw}/{{0}}/AGENTS.md', f'{SH4ZAM}/raw/{{0}}/LICENSE',
                  'https://github.com/GyroVorbis/SH4ZAM/tree/{0}', f'{SH4ZAM}.git/blob/{{0}}/README.md')
         text = ''.join(f'[{number}]({form.format(PIN)})\n' for number, form in enumerate(forms))
-        self.assertEqual(check({'PORTS.md': text, PORT: PINNED}), [])
-        self.assertEqual(check({'PORTS.md': text, PORT: PINNED.replace(PIN, other)}), [
-            f'PORTS.md:{number}: {form.format(PIN)}: dc.mk pins sh4zam at {other}'
+        self.assertEqual(check({'GCC.md': text, PORT: PINNED}), [])
+        self.assertEqual(check({'GCC.md': text, PORT: PINNED.replace(PIN, other)}), [
+            f'GCC.md:{number}: {form.format(PIN)}: dc.mk pins sh4zam at {other}'
             for number, form in enumerate(forms, 1)])
 
 

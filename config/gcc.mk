@@ -1,8 +1,6 @@
-# make dc's compiler: GCC's and GNU as's flags, the pragmas GCC may ignore
-# and the contracts of abi functions. make reads it through dc.mk, make
-# dc's rules, for DC_GOALS alone, and no SHC object depends on it. SHC's
-# flags for a source, which GCC reads too, are config/compilers.mk's, and
-# what the port links in place of what, config/dreamcast.mk's
+# GCC and GNU as flags, accepted pragmas and ABI contracts for make dc.
+# Only DC_GOALS include this file, through dc.mk. GCC also reads SHC's
+# flags in compilers.mk. config/dreamcast.mk selects replacement sources.
 
 # GAS_CHECKS, which GNU as takes wherever it assembles: the .src files,
 # SH4ZAM's assembly, and through GCC's -Wa, GCC's code and the inline
@@ -22,7 +20,7 @@ SH4ZAM_INCLUDE := tools/sh4zam/include
 # writes code for little-endian SH-4 under one FPU model: floats pass in FR4
 # on, where SHC's code and assembly take them, and double is float, as
 # -fpu=single and -double=float make it for SHC. Under SHC, an SDK source
-# with neither flag, and each of the five runtime members config/compilers.mk
+# with neither flag, and each of the five runtime members compilers.mk
 # builds without -fpu=single, keeps a 64-bit double. The five spell theirs
 # long double, 64 bits for both compilers. SH4ZAM's headers take its SH-4
 # back end, SHZ_SH4, whose sources dc.mk archives, only under a
@@ -70,8 +68,9 @@ GCC_TARGET += -g
 # GCC's own headers, by SH_ELF's
 GCC_TARGET += $(call quoted,-fdebug-prefix-map=$(CURDIR)=.) -fno-working-directory
 # make dc builds the non-matching code for the Dreamcast: it defines both
-# switches a guard tests (PORTS.md#switches)
-GCC_TARGET += -DNONMATCHING -DDREAMCAST
+# switches a guard tests (GCC.md#switches), and the build's region and
+# each region's macro, as SHC's builds do (TOOLCHAIN.md#regions)
+GCC_TARGET += -DNONMATCHING -DDREAMCAST $(REGION_CPP)
 # SH4ZAM's arctangent of seven terms, which the runtime's atan2f runs, lies
 # within 1.0e-6 radians of atan2's, a hundredth of a Ninja angle unit
 GCC_TARGET += -DSHZ_ATAN2F_TERMS=7
@@ -80,7 +79,7 @@ GCC_TARGET += -DSHZ_ATAN2F_TERMS=7
 # an uninitialized read fails src/collision/ground.c's compile, and past it
 # make dc-order moves two warm rows and 1ST_READ's .text takes 12,544 bytes
 # more, ending 2,192 bytes short of .rodata's page, and the .text of 27
-# overlays changes, 1,344 bytes more in all (PORTS.md#sh4zam-and-the-runtime)
+# overlays changes, 1,344 bytes more in all (GCC.md#sh4zam-and-the-runtime)
 GCC_TARGET += -DSHZ_SH4_DOT_FIPR
 # The shipping build defines NDEBUG, so assert checks nothing, as SH4ZAM's
 # documentation asks of a release build: its copies assert their arguments'
@@ -162,8 +161,10 @@ GCC_HOT += engine/dc/ninja/% engine/dc/turn.c engine/dc/xmtrx.c
 GCC_HOT += sdk/ninja/njDraw% sdk/ninja/njNearClipping%
 # The game's motion and pose walks, per node: 3.1%, Chaos 0
 GCC_HOT += src/draw/action.c src/draw/pose.c
-# Collision's sweeps and searches: 6.9%, Station Square
+# Collision's sweeps and searches: 6.9%, Station Square; and the SH4ZAM
+# replacements for collision meshes and vector/angle/color math
 GCC_HOT += src/collision/polygon.c src/collision/world.c src/collision/collision.c
+GCC_HOT += engine/dc/mesh.c engine/dc/math.c
 # The placement walk: 3.0%, Speed Highway
 GCC_HOT += src/object/placement.c
 # Path sampling: 2.1%, Station Square
@@ -188,8 +189,14 @@ GCC_HOT += src/path/curve.c src/path/steps.c
 GCC_HOT += sdk/runtime/_a_sins.c src/vmu/draw.c modules/stg01/footprints.c
 # GCC_OPTIMIZE, a source's level: -O2 for GCC_HOT's, -Os for the rest, whose
 # smaller code is the images' room in retail's memory map. Where SHC takes
-# -optimize=0, GCC takes -O0 after either
+# -optimize=0, GCC takes -O0 after either unless GCC_IGNORE_SHC_O0 names the
+# source
 GCC_OPTIMIZE = $(if $(filter $(GCC_HOT),$<),-O2,-Os)
+# Sources whose SHC flags carry -optimize=0 for matching builds alone (no
+# setjmp or non-volatile MMIO spinloop): compile at GCC_OPTIMIZE rather than
+# inheriting SHC's -O0. pdmain.c's pdExecPeripheralServer runs every frame
+# (pure Maple packet unpacking; US/EU already optimize it)
+GCC_IGNORE_SHC_O0 := sdk/shinobi/pdmain.c
 # GCCFLAGS, GCC's flags for the tree's C. dc.mk's gcc_flags follows them
 # with -O0 where a source's SHC flags call for it. A source of
 # config/dreamcast.mk's, which no SHC builds, takes them too: it reads and
@@ -258,12 +265,18 @@ GCC_APART := sdk/runtime/consts.c sdk/shinobi/_0sbver.c engine/dc/unfused.c
 # it runs prints
 GCC_LTO_LINK := $(filter -m%,$(GCC_TARGET)) -O2 -flto=8 -flto-partition=1to1 -fuse-linker-plugin \
 	-ffunction-sections -fdata-sections $(GCC_ZEROS_IN_DATA) $(GCC_AS_SHC) $(GAS_CHECKS:%=-Wa,%) -Werror -g0
+# Out-of-line implementations whose public names are inlined via macros in
+# sdk/include/ninja_zam.h
+build/dc/sdk/ninja/njAddVector.o build/dc/sdk/ninja/njCalcVector.o \
+build/dc/sdk/ninja/njRotateX.o build/dc/sdk/ninja/njRotateY.o \
+build/dc/sdk/ninja/njRotateZ.o build/dc/sdk/ninja/njSubVector.o \
+build/dc/sdk/ninja/njUnitMatrix.o: private GCCFLAGS += -DNINJA_ZAM_OUT_OF_LINE
 # GCC 16.2 fills a BF/S's slot in car_drive with the taken arm's
 # instruction, while the fall-through reads the register it writes
 build/dc/modules/adv00/traffic.o: private GCCFLAGS += -fno-delayed-branch
 # CONTRACTS names each of an object's @asm abi functions, and each inline
 # body that tools/tags.py --abi finds may not be call-safe, with how its GCC
-# callers meet its contract beside it, as PORTS.md#inline-assembly says.
+# callers meet its contract beside it, as GCC.md#inline-assembly says.
 # No GCC code calls these: the hardware enters the two vector stubs, or
 # engine/dc/crash.c's entries jump to copies of them with each register as
 # the event left it. The stubs jump to the two masters, and the masters call
@@ -332,6 +345,16 @@ build/dc/loader/sdk/gdfs.o: private GCCFLAGS += -fdata-sections
 # start, where the main loop reads it. SHC's #pragma section HEAD puts the
 # table in DHEAD
 build/dc/modules/summary/summary.o: private GCCFLAGS += -fdata-sections
+build/dc/modules/alertwnd/card_notice.o: private GCCFLAGS += -fdata-sections
+# Each variable njkm.c and njGlobal.c defines takes a section of its own, so
+# kernel.txt's data rows place only _nj_parameterkm_ and
+# _nj_current_matrix_ptr_ in the padded .bss opener rather than pulling all of
+# njGlobal.c's cold .bss along with them
+build/dc/sdk/ninja/njkm.o: private GCCFLAGS += -fdata-sections
+build/dc/sdk/ninja/njGlobal.o: private GCCFLAGS += -fdata-sections
+# Each variable task.c defines takes a section of its own, so only heap_arena's
+# section aligns to the 16 KB heap_arena asks, not task.c's other .bss
+build/dc/src/system/task.o: private GCCFLAGS += -fdata-sections
 # Each variable model.c defines takes a section of its own, so that only
 # draw_colors' section aligns to the 16 KB draw_colors asks, not all of
 # model.c's .bss. model.c, SA1's layer, includes the Dreamcast engine's
@@ -350,6 +373,11 @@ build/dc/src/draw/sprite.o build/dc/sdk/ninja/njSprite.o: private GCCFLAGS += -I
 build/dc/sdk/ninja/njDraw.o build/dc/sdk/ninja/njDrawPolygon2D.o build/dc/sdk/ninja/njDrawLine2D.o \
 build/dc/sdk/ninja/njDrawLine3D.o build/dc/sdk/ninja/njDebug.o build/dc/sdk/ninja/njModelE.o: private GCCFLAGS += \
 	-Iengine/include -Iengine/sa1 -Iengine/dc
+# The two cold objects that collect the optional picture trace. Each
+# command file records the switch so a normal build drops the recorder.
+ifneq ($(filter dc-pictures,$(MAKECMDGOALS)),)
+build/dc/engine/dc/owner.o build/dc/engine/dc/overlay.o: private GCCFLAGS += -DOWNER_PICTURES
+endif
 # the readout submits screen vertices through the same font and strip headers
 build/dc/engine/dc/overlay.o: private GCCFLAGS += -Iengine/include -Iengine/sa1 -Iengine/dc
 # the game's frame end asks the Dreamcast engine's mode, which 16:9's file

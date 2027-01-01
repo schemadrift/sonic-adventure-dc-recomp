@@ -204,9 +204,17 @@ static uint32_t *word(uint32_t address)
     return found;
 }
 
+static int step_timer_on_read = 1;
+
 /* owner.c's WORD */
 volatile KMDWORD *owner_slots_word(KMDWORD address)
 {
+#ifdef OWNER_PICTURES
+    /* Count down on every read. The scripted capture crosses zero. */
+    if (address == 0xffd8000c && step_timer_on_read) {
+        --*word(address);
+    }
+#endif
     return word(address);
 }
 
@@ -340,10 +348,14 @@ void kmiFatalErrorEntry(KMDWORD code)
     fail("the owner stops on fatal error %u", code);
 }
 
+static int completions;
+
 void kmiExCallBackFunc(PKMCALLBACKFUNC function, void *argument)
 {
     (void)function;
-    (void)argument;
+    if (argument == &completions) {
+        completions++;
+    }
 }
 
 /* a render starts. the renderer takes the lists at PARAM_BASE and the plane's
@@ -595,6 +607,8 @@ static void set_up(const char *name, int sixty)
     for (list = 0; list < LISTS; list++) {
         d->list_limit[list] = LIST_WORDS * 4 - 64;
     }
+    completions = 0;
+    d->callback[END_RENDER_CALLBACK].argument = &completions;
     d->callback[WAIT_VSYNC_CALLBACK].function = wait_callback;
     for (i = 0; i < SLOTS; i++) {
         d->slot_state[i] = SLOT_FREE;
@@ -708,6 +722,62 @@ static void two_finished(void)
         event('r');
     }
     expect("0 1 2 3 4 5 6");
+}
+
+/* At the timeout boundary a render end can share a blank with
+ * another picture already waiting. The blank sees the first still
+ * rendering. The next blank selects it and starts the second. */
+static void end_at_timeout(void)
+{
+    set_up("a render ends at its last blank", 1);
+    DEVICE.render_timeout = 1;
+    flip(0, "lv");
+    flip(0, "lv(vr)");
+    if (kmiIntStatisticData.render_timeouts || DEVICE.render_busy ||
+        DEVICE.slot_state[0] != SLOT_RENDERED ||
+        DEVICE.slot_state[1] != SLOT_TA_DONE) {
+        fail("the blank timed out a render with its end pending");
+    }
+    event('v');
+    if (DEVICE.slot_state[0] != SLOT_SHOWN ||
+        DEVICE.slot_state[1] != SLOT_RENDERING) {
+        fail("the queued render missed its own blank");
+    }
+    event('r');
+    event('v');
+    expect("0 1");
+}
+
+static void late_end(int fast)
+{
+    set_up("late end after timeout", fast);
+    DEVICE.render_timeout = fast ? 8 : 0;
+    flip(0, "lv");
+    if (fast) {
+        for (int i = 0; i < 9; ++i) {
+            event('v');
+        }
+    }
+    kmiIntStatisticData.render_time = 123;
+    flip(0, "l(vr)");
+    if (!rendering || !DEVICE.render_busy || DEVICE.render_slot != 1 ||
+        DEVICE.slot_state[1] != SLOT_RENDERING || completions ||
+        kmiIntStatisticData.render_time != 123) {
+        fail("the retired render ended its replacement");
+    }
+    DEVICE.render_timeout = 8;
+    event('v');
+    if (DEVICE.slot_state[1] != SLOT_RENDERING || completions) {
+        fail("the replacement was shown before it ended");
+    }
+    event('r');
+    event('r');
+    if (completions != 1 || DEVICE.render_busy ||
+        DEVICE.slot_state[1] != SLOT_RENDERED) {
+        fail("the replacement must finish once");
+    }
+    event('v');
+    expect("0 1");
 }
 
 /* a second picture still waits for its render when its flip ends, as a late
@@ -904,6 +974,89 @@ static void overflow_at_a_reset(void)
     }
 }
 
+/* TMU0 VBlank calibration across 240 MHz 60 Hz, a masked-IRQ double-VBlank
+ * spike, 240 MHz PAL50, and stock 200 MHz 60 Hz */
+static void vblank_calibration(void)
+{
+    int i;
+
+    step_timer_on_read = 0;
+    set_up("240 MHz 60 Hz vblank calibration", 1);
+    for (i = 0; i < 16; i++) {
+        *word(0xffd8000c) -= 15641U;
+        event('v');
+    }
+    if (owner_vsync_counts != 15641U || owner_pal_vsync_counts != 18750U ||
+        owner_counts_per_second < 937500U ||
+        owner_counts_per_second > 937525U || owner_counts_per_4ms != 3750U ||
+        owner_cycles_hundredth != 2400U) {
+        fail("240 MHz 60 Hz calibrated vsync=%u pal=%u cps=%u k4ms=%u cyc=%u",
+             (unsigned)owner_vsync_counts, (unsigned)owner_pal_vsync_counts,
+             (unsigned)owner_counts_per_second, (unsigned)owner_counts_per_4ms,
+             (unsigned)owner_cycles_hundredth);
+    }
+    if (owner_counts_to_micro(3750U) != 4000U) {
+        fail("240 MHz 3750 counts converted to %u us",
+             (unsigned)owner_counts_to_micro(3750U));
+    }
+    /* repeated missed VBlanks (16 consecutive doubled intervals) after a
+     * settled window must be rejected rather than recalibrating to 2x */
+    for (i = 0; i < 16; i++) {
+        *word(0xffd8000c) -= 31282U;
+        event('v');
+    }
+    for (i = 0; i < 4; i++) {
+        *word(0xffd8000c) -= 15641U;
+        event('v');
+    }
+    if (owner_vsync_counts != 15641U || owner_pal_vsync_counts != 18750U ||
+        owner_counts_per_4ms != 3750U || owner_cycles_hundredth != 2400U) {
+        fail("repeated double-VBlanks perturbed vsync=%u pal=%u k4ms=%u cyc=%u",
+             (unsigned)owner_vsync_counts, (unsigned)owner_pal_vsync_counts,
+             (unsigned)owner_counts_per_4ms, (unsigned)owner_cycles_hundredth);
+    }
+    /* switching to 240 MHz PAL50 resets the window and converges on 50.00 Hz */
+    DEVICE.display_mode = KM_PAL | KM_DSPMODE_WIDTH_640 | KM_DSPMODE_HEIGHT_480;
+    *word(0xffd8000c) -= 18750U;
+    event('v');
+    for (i = 0; i < 16; i++) {
+        *word(0xffd8000c) -= 18750U;
+        event('v');
+    }
+    if (owner_pal_vsync_counts != 18750U || owner_vsync_counts != 15641U ||
+        owner_counts_per_second != 937500U || owner_counts_per_4ms != 3750U ||
+        owner_cycles_hundredth != 2400U ||
+        owner_counts_to_micro(18750U) != 20000U) {
+        fail("240 MHz PAL50 calibrated vsync=%u pal=%u cps=%u k4ms=%u cyc=%u",
+             (unsigned)owner_vsync_counts, (unsigned)owner_pal_vsync_counts,
+             (unsigned)owner_counts_per_second, (unsigned)owner_counts_per_4ms,
+             (unsigned)owner_cycles_hundredth);
+    }
+    /* returning to stock 200 MHz 60 Hz snaps back to exact stock constants */
+    DEVICE.display_mode = KM_VGA;
+    *word(0xffd8000c) -= 13034U;
+    event('v');
+    for (i = 0; i < 16; i++) {
+        *word(0xffd8000c) -= 13034U;
+        event('v');
+    }
+    if (owner_vsync_counts != 13034U || owner_pal_vsync_counts != 15625U ||
+        owner_counts_per_second != 781250U || owner_counts_per_4ms != 3125U ||
+        owner_cycles_hundredth != 2000U) {
+        fail("stock 200 MHz calibrated vsync=%u pal=%u cps=%u k4ms=%u cyc=%u",
+             (unsigned)owner_vsync_counts, (unsigned)owner_pal_vsync_counts,
+             (unsigned)owner_counts_per_second, (unsigned)owner_counts_per_4ms,
+             (unsigned)owner_cycles_hundredth);
+    }
+    /* 3355443200 counts at stock 3125 counts/4ms is 2^32 us and must clamp
+     * instead of wrapping to 0 */
+    if (owner_counts_to_micro(3355443200U) != 0xfffffff0U) {
+        fail("3355443200 counts wrapped to %u us",
+             (unsigned)owner_counts_to_micro(3355443200U));
+    }
+    step_timer_on_read = 1;
+}
+
 /* the rate a seeded run asks from here: the other, one time in sixteen */
 static int rate_seeded(int sixty)
 {
@@ -963,12 +1116,181 @@ static void seeded(uint32_t seed, uint32_t frames)
     }
 }
 
+#ifdef OWNER_PICTURES
+static int save_capture(const char *path)
+{
+    FILE *out = fopen(path, "wb");
+    int written;
+
+    if (!out) {
+        return 1;
+    }
+    written = fwrite((const void *)&owner_pictures, sizeof(owner_pictures), 1,
+                     out) == 1;
+    return fclose(out) != 0 || !written;
+}
+
+/* Run the real recorder past both ring ends. A blank and render completion
+ * in one interrupt should hold the previous selection for one more blank. */
+static int capture(const char *path)
+{
+    int i;
+
+    set_up("picture history", 1);
+    *word(0xffd8000c) = 330;
+    for (i = 0; i < 16; i++) {
+        owner_note_step(0);
+        flip(1, "l");
+        event('v');
+        event('r');
+        owner_note_step(1);
+        owner_note_result(1, 0);
+        flip(0, "lv");
+        if (i != 15) {
+            event('r');
+        }
+    }
+    interrupt("vr");
+    event('v');
+    owner_pictures.control = STOP_ON_REFUSAL;
+    owner_note_result(8, 1);
+    event('v');
+    owner_note_step(2);
+    if (owner_pictures.control != FROZEN) {
+        fail("a refusal left the recorder running");
+    }
+    if (save_capture(path)) {
+        return 1;
+    }
+    owner_pictures.control = STOP_ON_HOLD;
+    event('v');
+    owner_note_step(0);
+    event('v');
+    if (owner_pictures.generation != 1 || owner_pictures.totals.longest != 1) {
+        fail("a hold crossed the refusal");
+    }
+    if (owner_pictures.control != FROZEN) {
+        fail("an empty display check left the recorder running");
+    }
+    if (owner_pictures.totals.streak != 0) {
+        fail("the next hold would count across a stop");
+    }
+    event('v');
+    owner_pictures.control = 0;
+    event('v');
+    owner_note_step(0);
+    event('v');
+    if (owner_pictures.generation != 2 || owner_pictures.irq_count != 2 ||
+        owner_pictures.totals.longest != 1) {
+        fail("resuming crossed a frozen interval");
+    }
+    return failures != 0;
+}
+
+/* A picture already in flight crosses the boundary. The route starts
+ * with its selection, then four holds. Only an overflow and a render
+ * timeout reach the display after the intermediate dump. */
+static int route(const char *start, const char *end)
+{
+    int i;
+
+    flip(1, "l");
+    event('v');
+    owner_pictures.control = RESTART | STOP_ON_REFUSAL | STOP_ON_HOLD;
+    owner_note_step(1);
+    owner_note_result(7, 1);
+    event('v');
+    event('r');
+    owner_note_step(0);
+    if (owner_pictures.control != (STOP_ON_REFUSAL | STOP_ON_HOLD)) {
+        fail("the restart lost its stop conditions");
+    }
+    owner_pictures.control = 0;
+    event('v');
+    for (i = 0; i < 4; i++) {
+        event('v');
+    }
+    owner_note_result(0, 0);
+    if (save_capture(start)) {
+        return 1;
+    }
+    owner_note_step(0);
+    flip(1, "oOv");
+    owner_note_step(1);
+    owner_note_step(2);
+    owner_note_result(1 | (2 << 8), 0);
+    flip(0, "lv");
+    DEVICE.render_timeout = 0;
+    event('v');
+    /* An end after the reset belongs to no running picture. */
+    event('r');
+    event('v');
+    if (kmiIntStatisticData.render_timeouts != 1) {
+        fail("the unfinished render did not time out");
+    }
+    return save_capture(end) || failures != 0;
+}
+
+/* The 30 fps owner can hold before or after looking for a rendered
+ * slot. Neither a skipped field nor a countdown is such a hold. */
+static int gates(const char *path)
+{
+    set_up("30 fps display checks", 0);
+    owner_pictures.control = RESTART;
+    owner_note_step(0);
+    flip(0, "vlv");
+    interrupt("vr");
+    DEVICE.vsync_remaining = 1;
+    flip(0, "lv");
+    DEVICE.display_mode |= KM_DSPMODE_INTERLACE;
+    *word(0xa05f810c) = 0x400;
+    event('v');
+    *word(0xa05f810c) = 0;
+    DEVICE.vsync_remaining = 2;
+    event('v');
+    event('v');
+    return save_capture(path) || failures != 0;
+}
+
+/* A repeated end after selection must not offer the same picture again.
+ * A genuine end on the timeout blank still belongs to its picture.
+ * The next render must wait for its own start and end. */
+static int queued(const char *path)
+{
+    set_up("a picture waits for its own render end", 1);
+    owner_pictures.control = RESTART;
+    owner_note_step(0);
+    flip(0, "lv");
+    event('r');
+    event('v');
+    event('r');
+    event('v');
+    flip(0, "lv");
+    DEVICE.render_timeout = 0;
+    flip(0, "l(vr)");
+    event('v');
+    event('r');
+    event('v');
+    expect("0 1 2");
+    return save_capture(path) || failures != 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     uint32_t seeds = argc == 3 ? (uint32_t)strtoul(argv[1], NULL, 0) : 64;
     uint32_t frames = argc == 3 ? (uint32_t)strtoul(argv[2], NULL, 0) : 256;
     uint32_t seed;
 
+#ifdef OWNER_PICTURES
+    if (argc == 6) {
+        return capture(argv[1]) || route(argv[2], argv[3]) || gates(argv[4]) ||
+               queued(argv[5]);
+    }
+    if (argc == 2) {
+        return capture(argv[1]);
+    }
+#endif
     if (argc != 1 && argc != 3) {
         fprintf(stderr, "usage: owner_slots [SEEDS FRAMES]\n");
         return 2;
@@ -976,6 +1298,9 @@ int main(int argc, char **argv)
     one_a_frame("one picture a frame at 30 fps", 0);
     one_a_frame("one picture a frame at 60 fps", 1);
     two_finished();
+    end_at_timeout();
+    late_end(0);
+    late_end(1);
     late_second();
     reset();
     overflow();
@@ -986,6 +1311,7 @@ int main(int argc, char **argv)
     entering();
     overflow_as_sixty_starts();
     overflow_at_a_reset();
+    vblank_calibration();
     for (seed = 1; seed <= seeds; seed++) {
         seeded(seed, frames);
     }

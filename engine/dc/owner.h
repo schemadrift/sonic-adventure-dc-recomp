@@ -28,4 +28,62 @@ void owner_discard_lists(void);
  * and the next slot's bank is free */
 KMSTATUS owner_flip_on(void);
 
+/* TMU0 counts and SH-4 cycle rates calibrated against hardware VBlank
+ * interrupts, initialized to stock 200 MHz values */
+extern volatile KMDWORD owner_vsync_counts;
+extern volatile KMDWORD owner_pal_vsync_counts;
+extern volatile KMDWORD owner_counts_per_second;
+extern volatile KMDWORD owner_counts_per_4ms;
+extern volatile KMDWORD owner_cycles_hundredth;
+
+static inline KMDWORD owner_counts_to_micro(KMDWORD counts)
+{
+    KMDWORD k = owner_counts_per_4ms;
+    KMDWORD blocks = counts / k;
+    KMDWORD rest = ((counts % k) * 4000U) / k;
+
+    if (blocks > 1073741U || (blocks == 1073741U && rest > 3280U)) {
+        return 0xfffffff0U;
+    }
+    return blocks * 4000U + rest;
+}
+
+#ifdef OWNER_PICTURES
+enum { STOP_ON_REFUSAL = 1, STOP_ON_HOLD = 2, FROZEN = 4, RESTART = 8 };
+enum { MAIN_RECORDS = 32, IRQ_RECORDS = 64 };
+
+struct picture_record {
+    KMDWORD sequence, tick, mark, serial, detail;
+};
+
+/* Each mark counts in events[mark - 1]. The foreground writes the
+ * first four counts and the presenter results. The handler writes
+ * the remaining counts and the display figures. Each set of event
+ * counts must add up to its ring's published count. */
+enum { PICTURE_EVENTS = 11, PICTURE_RESULTS = 12 };
+struct picture_totals {
+    KMDWORD events[PICTURE_EVENTS];
+    KMDWORD results[PICTURE_RESULTS];
+    KMDWORD extra_steps, first_flips, late_pairs;
+    KMDWORD overflows, unfinished, fast_holds, render_pending;
+    KMDWORD field_skips, blocked;
+    KMDWORD pipeline[8];
+    KMDWORD streak, longest;
+};
+
+struct picture_history {
+    KMDWORD control, main_count, irq_count;
+    struct picture_record main[MAIN_RECORDS];
+    struct picture_record irq[IRQ_RECORDS];
+    KMDWORD generation;
+    struct picture_totals totals;
+};
+extern volatile struct picture_history owner_pictures;
+
+/* The readout supplies the step that just finished and the outcome it
+ * would display. The owner adds the slot and interrupt history. */
+void owner_note_step(KMDWORD step);
+void owner_note_result(KMDWORD result, int refused);
+#endif
+
 #endif

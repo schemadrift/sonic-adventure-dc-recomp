@@ -31,6 +31,13 @@
 #include "../../engine/dc/sh4zam_splash.h"
 #endif
 #endif
+#ifdef AICAFLOW_SOUND
+/* in dc.mk's AICAFLOW builds, AICAflow's splash ends the logos, from
+ * ADVERTISE's image, which they load after SEGA's for SH4ZAM's splash and
+ * that */
+#include <engine/dc/aicaflow/fx.h>
+#include <engine/dc/aicaflow/splash.h>
+#endif
 
 #define TEXT_1_LENGTH 9
 #define TEXT_2_LENGTH 9
@@ -39,6 +46,10 @@
 #define TEXT_5_LENGTH 9
 #define TEXT_6_LENGTH 9
 #define TEXT_7_LENGTH 16
+#if REGION > REGION_JAPAN
+#define TEXT_8_LENGTH 15
+#define TEXT_9_LENGTH 13
+#endif
 #include "progress/demo/text.inc"
 
 /* the demos, in pairs of an event's demo and then a demo of recorded pads */
@@ -68,6 +79,9 @@ enum logo_mode {
     LOGO_SH4ZAM_SHOW = 3,
     LOGO_SH4ZAM_FADE_OUT = 4,
 #endif
+#endif
+#ifdef AICAFLOW_SOUND
+    LOGO_AICAFLOW = 5,
 #endif
     LOGO_END = 15
 };
@@ -168,6 +182,18 @@ void boot_init(void)
     save_reset_all();
 }
 
+#ifdef AICAFLOW_SOUND
+/* load ADVERTISE.PRS, which nothing holds while the logos show: it holds
+ * SH4ZAM's splash, which the main executable has no room for, and
+ * AICAflow's. FALSE where the file doesn't open, and the logos end */
+static Bool logo_advertise_load(void)
+{
+    return loader_read_prs("advertise.prs", MODULE_AREA) == 0;
+}
+/* so the logos load the splash only once the image that holds it is there */
+#define sh4zam_splash_load() (logo_advertise_load() && sh4zam_splash_load())
+#endif
+
 int logo_step(void)
 {
     pad_enable();
@@ -219,12 +245,30 @@ int logo_step(void)
     case LOGO_SH4ZAM_FADE_OUT:
         if (title_fade_step(-LOGO_FADE_SPEED)) {
             sh4zam_splash_release();
+#ifdef AICAFLOW_SOUND
+            aicaflow_splash_begin();
+            logo_mode = LOGO_AICAFLOW;
+#else
             logo_mode = LOGO_END;
+#endif
         }
         title_fade_draw();
         sh4zam_splash_draw();
         break;
 #endif
+#endif
+#ifdef AICAFLOW_SOUND
+    case LOGO_AICAFLOW:
+        if (aicaflow_splash_update(pad_press_live[0] & PDD_DGT_ST)) {
+            aicaflow_splash_draw();
+        } else {
+            aicaflow_splash_end();
+            /* the splash's sound took the DSP: the game's effect program
+             * goes back on the next frame, where the game has set one */
+            afx_fx_release();
+            logo_mode = LOGO_END;
+        }
+        break;
 #endif
     case LOGO_END:
         logo_mode = LOGO_IDLE;
@@ -252,8 +296,17 @@ void demo_set_flags(void)
         event_flag_set(FLAG_E102_BOOSTER);
     }
     event_flag_set(FLAG_BIG_LIFE_BELT);
+#if REGION > REGION_JAPAN
+    last_story = FALSE;
+#endif
 }
 
+#if REGION > REGION_JAPAN
+/* at DISPLAY_MODE_PAL50, Sonic's and Big's demos play other recordings */
+#define DEMO_SONIC_OTHER TEXT_8
+#define DEMO_BIG_OTHER TEXT_9
+
+#endif
 void demo_advance(void)
 {
     Sint16 stage;
@@ -280,6 +333,12 @@ void demo_advance(void)
     if (demo_event < 0) {
         switch (character) {
         case CHARACTER_SONIC:
+#if REGION > REGION_JAPAN
+            if (display_mode == DISPLAY_MODE_PAL50) {
+                loader_read_file(DEMO_SONIC_OTHER, DEMO_RECORDING);
+                break;
+            }
+#endif
             loader_read_file("K_SONIC.bin", DEMO_RECORDING);
             break;
         case CHARACTER_TAILS:
@@ -295,6 +354,12 @@ void demo_advance(void)
             loader_read_file("K_E102.bin", DEMO_RECORDING);
             break;
         case CHARACTER_BIG:
+#if REGION > REGION_JAPAN
+            if (display_mode == DISPLAY_MODE_PAL50) {
+                loader_read_file(DEMO_BIG_OTHER, DEMO_RECORDING);
+                break;
+            }
+#endif
             loader_read_file("K_BIG.bin", DEMO_RECORDING);
             break;
         }

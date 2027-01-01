@@ -120,20 +120,22 @@
  * one frame: nothing reads through an address an earlier frame named, so a
  * kind whose record is freed just makes no call.
  *
- * a task may draw from bytes that a task behind it writes on each step. the
- * land draws its models' materials and UVs ahead of the tasks that cycle and
- * scroll them. step 0's draw so shows those bytes as the step ahead of it left
- * them. the pass follows the frame's last step, and would show the state the
- * next first picture shows: a scroll would move in every other picture. the
- * writer names the bytes by port.h's present_found as each of its later steps
- * begins. the pass's callbacks then find each block the frame's last step
- * named, as that step found it, and the frame's last bytes go back ahead of
- * the pass's tail. a last step that names none leaves them each block as the
- * frame left it. a task whose step draws bytes ahead of its own writes to them
- * names them so too, as Hedgehog Hammer's machine names its targets. the
- * blocks take room first_draws' store has left once step 0 ends. one that
- * finds none draws as the frame left it, and holds no split off.
- * present_figures counts it for the readout, and gives the store as full.
+ * The land draws before the tasks that cycle its textures and scroll
+ * its UVs. The second picture draws after the last step. By then the
+ * writers have already moved on to the next frame's first picture.
+ * Without a snapshot each scroll would stand still every other picture.
+ *
+ * A writer calls present_found before changing a block on each later
+ * step. Only the last step's blocks matter. The pass installs their
+ * earlier values for the callbacks and restores the live values before
+ * the tail. A writer that draws its own block first can do the same,
+ * as Hedgehog Hammer does for its targets.
+ *
+ * For a whole mesh present_found_uv saves the coordinates once. The
+ * block the pass swaps is just the mesh's pointer to them. Both kinds
+ * of entry use the room left in first_draws after step 0. If an entry
+ * won't fit, both pictures still draw. The pass uses the live value
+ * and present_figures counts the loss and reports the store as full.
  *
  * each picture also replays the 2D the other half of the frame drew, text.c's
  * prints among it. it replays too the sprites njDrawSprite3D drew there, moved
@@ -384,8 +386,11 @@ extern Sint32 _stack_size_;
  * none */
 #ifdef DREAMCAST
 #define MIDDLE_AHEAD 1
+#define PRESENT_VSYNC_COUNTS ((Uint32)owner_vsync_counts)
 #else
 #define MIDDLE_AHEAD 2
+static Uint32 present_vsync_counts = VSYNC_COUNTS;
+#define PRESENT_VSYNC_COUNTS present_vsync_counts
 #endif
 
 /* the room in syTmrGetCount's counts that the first picture takes past step 0,
@@ -397,7 +402,7 @@ extern Sint32 _stack_size_;
  * of the layer's most where the span drew fewer: a layer that drew nothing
  * and shows again there takes its room. a first picture past its room can run
  * its frame a vsync late */
-#define FIRST_ROOM (VSYNC_COUNTS / 22)
+#define FIRST_ROOM(vsync) ((vsync) / 22)
 #define SPRITE_ROOM 8
 #define FLAT_ROOM 4
 #define CELL_ROOM 2
@@ -409,13 +414,13 @@ extern Sint32 _stack_size_;
  * intake. a pass whose shares misjudge the second half stops at its time, and
  * the first picture holds. a tail that ends past the room drops its picture.
  * so does a pass whose lists' intake outgrows the room left for it */
-#define SECOND_ROOM (VSYNC_COUNTS / 20)
+#define SECOND_ROOM(vsync) ((vsync) / 20)
 /* tail_price's room for a pass's tail past its draws: 0.17 ms. it prices each
  * draw as the first picture's room does */
-#define TAIL_ROOM (VSYNC_COUNTS / 100)
+#define TAIL_ROOM(vsync) ((vsync) / 100)
 /* the margin pvr_fits adds to the last render's length, since the next render
  * can be longer */
-#define RENDER_ROOM (VSYNC_COUNTS / 10)
+#define RENDER_ROOM(vsync) ((vsync) / 10)
 /* a whole step 0 in the shares' unit, 256ths of it */
 #define WHOLE_SHARE 256
 /* the pass's and step 1's shares of step 0 that a stage starts from.
@@ -433,7 +438,7 @@ extern Sint32 _stack_size_;
  * frames. that is a second at 30 fps. the shares and the tail age by the same
  * second, as step1_share and tail_cost say */
 #define ENGAGE_FRAMES 3
-#define ENGAGE_ROOM (VSYNC_COUNTS / 14)
+#define ENGAGE_ROOM(vsync) ((vsync) / 14)
 #define SETTLE_FRAMES 30
 /* the frames a split its records overflowed stays off: a second at 30 fps,
  * twice that at each overflow after, up to REFIT_MOST, 16 seconds. a split
@@ -551,7 +556,7 @@ _Static_assert((FIELD_VARS << (VARS_WORDS - 1)) < FIELD_BLOCK,
  * present_read, and sets the watch's block. step_first gives back the room its
  * own step took, so reads is empty as step 0 ends, and a later step's block
  * keeps its room to the frame's end. read_watch sets rewinds_full too, where
- * an armed task's block finds no room. present_found alone enters a block in
+ * an armed task's block finds no room. found_take enters a block in
  * founds, in room first_draws' store has left once step 0 ends, and counts in
  * founds_lost a block that finds none. it gives the room of an earlier step's
  * blocks back, and present_second does where the frame's last step named
@@ -698,9 +703,10 @@ static int refit_wait;
 static int refit_next = REFIT_FRAMES;
 static int refit_calm;
 /* stage_ran is TRUE where a stage loop ran step 0 this frame. first_fits is
- * TRUE where step 0 left room for the first picture. spare_fits is TRUE where
- * both halves fit with step 0 longer by ENGAGE_ROOM. later_kept is TRUE where
- * the last frame kept its later 2D and sprites */
+ * TRUE where step 0, the first picture's replay room, and the last TA transfer
+ * (ta_time) fit before the middle vsync. spare_fits is TRUE where both halves
+ * fit with step 0 longer by ENGAGE_ROOM. later_kept is TRUE where the last
+ * frame kept its later 2D and sprites */
 static int stage_ran;
 static int first_fits;
 static int spare_fits;
@@ -1363,13 +1369,11 @@ static int reads_used;
  * puts back the outer callback's as each callback ends */
 static struct rewind *giving LINKED_LAST_DATA(giving);
 
-/* a block of bytes a step named by present_found, in an entry of first_held.
- * a later step of a split frame takes the entry: first_draws keeps nothing
- * past step 0, and the pass's tail reads only what step 0 kept. the block's
- * bytes follow the entry twice. the first are as the step found them. the
- * second are the frame's last, which founds_put keeps there while the pass
- * holds the first in block. task is the task whose step named the block, or
- * null where none ran. block is null once that task is deleted */
+/* Two values follow the entry in first_held. The writer saves the
+ * first before its step. founds_put saves the second before drawing
+ * and puts it back afterwards. For a mesh these are both pointers.
+ * The first points just past the second, to a copy of the UV list.
+ * task is the writer, if any. Deleting it clears block. */
 struct found {
     struct found *next;
     struct task *task;
@@ -1617,8 +1621,24 @@ static void rewind_forget(const struct task *task)
  * deleted. it is null too once a candidate's draw found its pose unmoved, so
  * that present_record sends the candidate's next model to keep_step, where
  * its watch sees it */
+Int present_record_models;
 static struct task *first_task;
 static Uint32 *first_mark;
+
+/* TRUE where the pass draws task by its callback: it has one, and it isn't
+ * its step. else the pass replays the draws its step made on step 0. it
+ * stays in line: present_record's test of it runs at each model a step
+ * draws, and a call would cost that test a save of its registers */
+static inline __attribute__((always_inline)) int
+callback_draws(const struct task *task)
+{
+    return task->draw != NULL && task->draw != task->step;
+}
+
+static inline void sync_record_models(void)
+{
+    present_record_models = !frame_redrawing && keeping != KEEP_NONE;
+}
 
 /* mark task DREW_FIRST for a draw its step made on step 0, and make it
  * first_task. it stays out of line, so that keep_step keeps the present kernel
@@ -1698,7 +1718,7 @@ static void draws_clear(struct draws *list)
  * against the room between that line and top before it rounds them, so no
  * sum wraps: a top under that line has no room, and bytes past the room fit
  * whatever their rounding. a replay reads only words a keep wrote there, and
- * founds_put only bytes present_found or it wrote, so MOVCA.L may claim each
+ * founds_put only bytes saved for the pass, so MOVCA.L may claim each
  * whole line unread */
 #ifdef DREAMCAST
 #ifndef PRESENT_CLAIM_LINE
@@ -1946,16 +1966,6 @@ static void keep_flat(struct flats *flats, enum present_kind kind,
         memcpy(to, what, words * sizeof(Uint32));
     }
     state_get(&keep->state);
-}
-
-/* TRUE where the pass draws task by its callback: it has one, and it isn't
- * its step. else the pass replays the draws its step made on step 0. it
- * stays in line: present_record's test of it runs at each model a step
- * draws, and a call would cost that test a save of its registers */
-static inline __attribute__((always_inline)) int
-callback_draws(const struct task *task)
-{
-    return task->draw != NULL && task->draw != task->step;
 }
 
 /* keep present_record's draw for a picture to come, and mark its task */
@@ -2936,17 +2946,13 @@ void present_plain(void)
     TSTR = run;
 }
 
-LINKED_LAST(present_found)
-void present_found(void *block, Uint32 bytes)
+/* Keep room for both states of block. For a mesh the block is its UV
+ * pointer and one copy of the coordinates follows both pointers. */
+LINKED_LAST(found_take)
+static struct found *found_take(void *block, Uint32 bytes, Uint32 pairs)
 {
     struct found *found;
-    Uint8 run;
 
-    /* the pass runs at frame_step 0, so a callback names nothing */
-    if (!frame_split || frame_step == 0) {
-        return;
-    }
-    run = timer_stop();
     /* the pass gives the blocks the frame's last step named, so the blocks
      * an earlier step named give their room back, as present_second gives
      * them back where the frame's last step named none */
@@ -2958,14 +2964,13 @@ void present_found(void *block, Uint32 bytes)
         founds_step = frame_step;
         founds_top = first_draws.top;
     }
-    /* the entry and the block's bytes twice. a block longer than the room
-     * under top fits nowhere, and the test of it keeps the sum from
-     * wrapping. a block with no room takes no entry: the pass draws it as
-     * the frame left it, and the store is none the fuller. founds_lost
-     * counts it */
-    found = bytes <= first_draws.top
-                ? store_take(&first_draws, sizeof(struct found) + 2 * bytes)
-                : NULL;
+    /* Bound both sizes before adding them. Even three copies of the
+     * entire store fit in a Uint32. store_take checks the actual room. */
+    found =
+        bytes <= first_draws.top && pairs <= first_draws.top / sizeof(NJS_COLOR)
+            ? store_take(&first_draws, sizeof(struct found) + 2 * bytes +
+                                           pairs * sizeof(NJS_COLOR))
+            : NULL;
     if (found == NULL) {
         founds_lost++;
     } else {
@@ -2973,10 +2978,45 @@ void present_found(void *block, Uint32 bytes)
         found->task = present_task;
         found->block = block;
         found->bytes = bytes;
-        /* a block may lie off a word's boundary, as a model's UVs may, so
-         * the runtime's memcpy moves it */
-        memcpy(FOUND_BYTES(found, FALSE), block, bytes);
         founds = found;
+    }
+    return found;
+}
+
+LINKED_LAST(present_found)
+void present_found(void *block, Uint32 bytes)
+{
+    struct found *found;
+    Uint8 run;
+
+    /* the pass runs at frame_step 0, so a callback names nothing */
+    if (!frame_split || frame_step == 0) {
+        return;
+    }
+    run = timer_stop();
+    found = found_take(block, bytes, 0);
+    if (found != NULL) {
+        memcpy(FOUND_BYTES(found, FALSE), block, bytes);
+    }
+    TSTR = run;
+}
+
+LINKED_LAST(present_found_uv)
+void present_found_uv(NJS_MESHSET *mesh, Uint32 pairs)
+{
+    struct found *found;
+    NJS_COLOR *copy;
+    Uint8 run;
+
+    if (!frame_split || frame_step == 0) {
+        return;
+    }
+    run = timer_stop();
+    found = found_take(&mesh->vertuv, sizeof(copy), pairs);
+    if (found != NULL) {
+        copy = (NJS_COLOR *)(FOUND_BYTES(found, TRUE) + sizeof(copy));
+        memcpy(copy, mesh->vertuv, pairs * sizeof(*copy));
+        memcpy(FOUND_BYTES(found, FALSE), &copy, sizeof(copy));
     }
     TSTR = run;
 }
@@ -3556,9 +3596,11 @@ static Uint32 held_blocks(void)
  * intake and SECOND_ROOM too */
 static int second_fits(Uint32 step0)
 {
-    return step0 * (step1_share + pass_share) / WHOLE_SHARE + SECOND_ROOM +
-               second_intake() <=
-           VSYNC_COUNTS;
+    Uint32 vsync = PRESENT_VSYNC_COUNTS;
+
+    return step0 * (step1_share + pass_share) / WHOLE_SHARE +
+               SECOND_ROOM(vsync) + second_intake() <=
+           vsync;
 }
 
 /* the room a picture takes to draw flats' 2D again, as FIRST_ROOM's comment
@@ -3582,39 +3624,39 @@ static Uint32 flats_price(const struct flats *flats)
 /* the room the pass's tail takes where tail_cost doesn't stand for it */
 static Uint32 tail_price(void)
 {
-    return TAIL_ROOM + (first_draws.count + shadows_count) * SPRITE_ROOM +
+    return TAIL_ROOM(PRESENT_VSYNC_COUNTS) +
+           (first_draws.count + shadows_count) * SPRITE_ROOM +
            flats_price(&first_flats);
 }
 
 /* the room the first picture takes past step 0, for what it will replay */
 static Uint32 first_room(void)
 {
-    return FIRST_ROOM + later_draws.count * SPRITE_ROOM +
+    return FIRST_ROOM(PRESENT_VSYNC_COUNTS) + later_draws.count * SPRITE_ROOM +
            flats_price(&later_flats);
 }
 
-/* TRUE where the PVR can take the first picture on time. the picture's replay
- * ends first counts into the frame. Kamui starts a render only at a vsync. the
- * render running now must end by the middle vsync, where the first picture's
- * starts. the first picture's lists must reach the TA by then too. its own
- * render must end by the frame's last vsync, where the second's starts. the
- * last render's and transfer's lengths, as Kamui times them, stand in for the
- * next. a first picture's own transfer can run longer, and past FIRST_ROOM's
- * margin it can miss the middle vsync. Kamui keeps a render's start as TCNT0,
- * which counts down as syTmrGetCount counts up. its complement is the start on
- * syTmrGetCount's clock */
-static int pvr_fits(Uint32 first)
+/* TRUE where the PVR's render deadlines fit the split. Kamui starts a render
+ * only at a vsync: the render running now must end by the middle vsync, where
+ * the first picture's starts, and the first picture's own render must end by
+ * the frame's last vsync, where the second's starts. the last render's length,
+ * as Kamui times it, stands in for the next (first_fits tests whether step 0's
+ * replay and TA transfer finish by the middle vsync). Kamui keeps a render's
+ * start as TCNT0, which counts down as syTmrGetCount counts up; its complement
+ * is the start on syTmrGetCount's clock */
+static int pvr_fits(void)
 {
+    Uint32 vsync = PRESENT_VSYNC_COUNTS;
+    Uint32 room = RENDER_ROOM(vsync);
     Uint32 started = ~kmiIntStatisticData.render_start;
     Uint32 length = kmiIntStatisticData.render_time;
 
     if (kmiDeviceExtension.render_busy != 0 &&
-        (Sint32)(started + length - _nj_wait_vsync_out_) + RENDER_ROOM >
-            VSYNC_COUNTS) {
+        (Sint32)(started + length - _nj_wait_vsync_out_) + (Sint32)room >
+            (Sint32)vsync) {
         return FALSE;
     }
-    return first + kmiIntStatisticData.ta_time <= VSYNC_COUNTS &&
-           length + RENDER_ROOM <= VSYNC_COUNTS;
+    return length + room <= vsync;
 }
 
 /* TRUE where this frame fits with ENGAGE_ROOM to spare. step 0's tests took
@@ -3623,9 +3665,11 @@ static int pvr_fits(Uint32 first)
  * frame whose fit would engage the split is such a frame */
 static int spares(void)
 {
+    Uint32 vsync = PRESENT_VSYNC_COUNTS;
+
     return spare_fits &&
            (keeping != KEEP_LATER ||
-            step0_cost + ENGAGE_ROOM + first_room() + last_ta <= VSYNC_COUNTS);
+            step0_cost + ENGAGE_ROOM(vsync) + first_room() + last_ta <= vsync);
 }
 
 /* show the first picture. it draws the last frame's later sprites and 2D and
@@ -3662,13 +3706,15 @@ static void show_first(void)
     kmFlipFrameBuffer();
 #endif
     middle_wait = syTmrGetCount() - flip;
-    middle = _nj_wait_vsync_out_ + VSYNC_COUNTS;
+    middle = _nj_wait_vsync_out_ + PRESENT_VSYNC_COUNTS;
     TSTR = run;
 }
 
 void present_step(void)
 {
     Uint32 now = syTmrGetCount();
+    Uint32 vsync;
+    Uint32 engage;
     Uint32 room;
     Uint8 run;
 
@@ -3697,17 +3743,19 @@ void present_step(void)
     } else {
         room = first_room();
     }
-    first_fits = step0_cost + room <= VSYNC_COUNTS;
-    render_fits = pvr_fits(step0_cost + room);
-    /* pvr_fits tests step 0's time with the first picture's room, so
-     * spare_fits needs no first_fits test */
-    spare_fits = pvr_fits(step0_cost + ENGAGE_ROOM + room) &&
-                 second_fits(step0_cost + ENGAGE_ROOM);
+    vsync = PRESENT_VSYNC_COUNTS;
+    engage = ENGAGE_ROOM(vsync);
+    first_fits = step0_cost + room + kmiIntStatisticData.ta_time <= vsync;
+    render_fits = pvr_fits();
+    spare_fits =
+        step0_cost + engage + room + kmiIntStatisticData.ta_time <= vsync &&
+        render_fits && second_fits(step0_cost + engage);
     second_short = first_fits && render_fits && !second_fits(step0_cost);
     bitmap_waits = texture_queue_count != 0;
     frame_split = FALSE;
     keeping = KEEP_NONE;
     first_task = NULL;
+    sync_record_models();
     /* a bitmap step 0 queued uploads at the frame's end, as at 30 fps. a frame
      * with one waiting so shows one picture. where the last frame's first
      * picture held, this frame shows its first at the middle vsync. one
@@ -3735,6 +3783,7 @@ void present_step(void)
     rewinding = frame_split && rewinds_used != 0;
     if (planned) {
         keeping = KEEP_LATER;
+        sync_record_models();
     }
     step1_start = syTmrGetCount();
 }
@@ -3748,6 +3797,7 @@ void present_second(void)
     enum went first;
     enum went later;
     const Uint32 *mark;
+    Uint32 vsync;
     Uint32 tail;
     Uint32 tail_need;
     Uint32 intake;
@@ -3787,9 +3837,10 @@ void present_second(void)
      * pass_end, which leaves room for the tail. the tail is priced at what the
      * last pass that ended took for it, within SETTLE_FRAMES. where none did,
      * tail_price prices it */
+    vsync = PRESENT_VSYNC_COUNTS;
     tail_need = tail_age < SETTLE_FRAMES ? tail_cost : tail_price();
     intake = second_intake();
-    deadline = middle + VSYNC_COUNTS - SECOND_ROOM - intake;
+    deadline = middle + vsync - SECOND_ROOM(vsync) - intake;
     pass_end = deadline - tail_need;
     /* where frame_later_draws is FALSE, a camera that moved over the later
      * steps takes the pose halfway. a cut keeps the last step's view */
@@ -3798,6 +3849,7 @@ void present_second(void)
     /* the pass draws as SEGA's pause does, at frame_step 0, where the draws'
      * tests let them draw */
     frame_redrawing = TRUE;
+    present_record_models = FALSE;
     frame_step = 0;
     ninja_save();
     if (halfway) {
@@ -3834,6 +3886,7 @@ void present_second(void)
     frame_step = step;
     _rnext = rnext;
     frame_redrawing = FALSE;
+    sync_record_models();
     end = syTmrGetCount();
     overlay_mark(MARK_PASS_END);
     pass_cost = end - start;
@@ -4115,6 +4168,7 @@ void present_end(int late)
         memset(named, 0, sizeof(named));
     }
     keeping = KEEP_NONE;
+    sync_record_models();
     holding = dropped;
     dropped = DROP_NONE;
     if (!stage_ran) {
@@ -4199,5 +4253,6 @@ void present_end(int late)
     if (planned) {
         keeping = KEEP_FIRST;
     }
+    sync_record_models();
 }
 #endif

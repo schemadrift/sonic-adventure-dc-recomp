@@ -2163,7 +2163,7 @@ static enum present_shown frame(int steps)
         after_pass();
     }
     shown = present_shown(0);
-    clock_now = _nj_wait_vsync_out_ + 2 * VSYNC_COUNTS;
+    clock_now = _nj_wait_vsync_out_ + 2 * present_vsync_counts;
     present_end(0);
     /* a frame's end leaves no slot, watch or flag for the next, and no block
      * or way to one: a slot holds a block's address, and no task has a slot.
@@ -5062,6 +5062,115 @@ static int found_long(void)
     return 0;
 }
 
+/* The jungle's five meshes. Each has its own UV list and the fifth
+ * moves backwards. The land reads only through the mesh pointer. */
+#define BANKS 5
+#define PAIRS 266
+static const int pairs[BANKS] = {48, 32, 14, 46, 126};
+static NJS_MESHSET banks[BANKS];
+static NJS_COLOR river[PAIRS];
+static NJS_COLOR before_scroll[PAIRS], second_view[PAIRS];
+static int borrowed[BANKS];
+static int phase;
+
+static void river_draw(struct task *task)
+{
+    int i, at = 0;
+
+    gated_draw(task);
+    for (i = 0; i < BANKS; i++) {
+        if (frame_redrawing) {
+            borrowed[i] = banks[i].vertuv != river + at;
+            memcpy(second_view + at, banks[i].vertuv,
+                   pairs[i] * sizeof(NJS_COLOR));
+        } else {
+            HOLD(banks[i].vertuv == river + at);
+        }
+        at += pairs[i];
+    }
+}
+
+static void river_step(struct task *task)
+{
+    int i, j, at = 0;
+    int delta;
+
+    stepped();
+    memcpy(before_scroll, river, sizeof(river));
+    present_untimed(TRUE);
+    if (FAKE(task)->flag == 1) {
+        present_found_uv(banks, 0x40000001U);
+    }
+    for (i = 0; i < BANKS; i++) {
+        present_found_uv(&banks[i], pairs[i]);
+    }
+    present_untimed(FALSE);
+    HOLD(timer_register == TIMER_RUNS);
+    phase = (phase + 1) & 255;
+    delta = phase ? 1 : -255;
+    for (i = 0; i < BANKS; i++) {
+        HOLD(banks[i].vertuv == river + at);
+        for (j = 0; j < pairs[i]; j++) {
+            river[at++].tex.v += i == BANKS - 1 ? -delta : delta;
+        }
+    }
+    if (FAKE(task)->flag == 2 && frame_step == 1) {
+        task_destroy(task);
+    }
+}
+
+static int found_uv(void)
+{
+    struct fake *writer;
+    Uint32 room = 0;
+    int i, f, at = 0;
+
+    start();
+    for (i = 0; i < BANKS; i++) {
+        banks[i].vertuv = river + at;
+        at += pairs[i];
+        room += (sizeof(struct found) + 2 * sizeof(NJS_COLOR *) +
+                 pairs[i] * sizeof(NJS_COLOR) + HELD_UNIT - 1) &
+                ~(size_t)(HELD_UNIT - 1);
+    }
+    CHECK(at == PAIRS && room < FOUND_ROOM(sizeof(river)));
+    for (i = 0; i < PAIRS; i++) {
+        river[i].color = UV(i, 32767 - i);
+    }
+    make(uv_land_step, river_draw, 0.0F);
+    writer = make(river_step, NULL, 0.0F);
+    probe = read_founds;
+    found_room = (int)room;
+    WARM();
+    phase = 253;
+    for (f = 0; f < 4; f++) {
+        CHECK(found_frame(f % 2 ? 2 : 3) == SHOWN_BOTH && fault == 0);
+        CHECK(!memcmp(second_view, before_scroll, sizeof(river)));
+        CHECK(tops[0] - tops[1] == room);
+        for (i = 0, at = 0; i < BANKS; i++) {
+            CHECK(borrowed[i] && banks[i].vertuv == river + at);
+            at += pairs[i];
+        }
+    }
+    /* An impossible count takes no room. The last list alone falls
+     * back to its live coordinates when the store is one unit short. */
+    writer->flag = 1;
+    found_room -= HELD_UNIT;
+    CHECK(found_frame(2) == SHOWN_BOTH && fault == 0);
+    for (i = 0; i < BANKS; i++) {
+        CHECK(borrowed[i] == (i != BANKS - 1));
+    }
+    at = PAIRS - pairs[BANKS - 1];
+    CHECK(!memcmp(second_view, before_scroll, at * sizeof(NJS_COLOR)));
+    CHECK(!memcmp(second_view + at, river + at,
+                  pairs[BANKS - 1] * sizeof(NJS_COLOR)));
+    writer->flag = 2;
+    found_room = -1;
+    CHECK(found_frame(2) == SHOWN_BOTH && fault == 0);
+    CHECK(!memcmp(second_view, river, sizeof(river)));
+    return 0;
+}
+
 /* 45. bytes a task draws from, which a task behind it writes each step: the
  * land's scroll and its textures. unnamed, the pass draws them as the frame
  * left them, and each state shows in two pictures. named by present_found,
@@ -5075,6 +5184,7 @@ static int case_found(void)
     PART(found_later());
     PART(found_runs());
     PART(found_long());
+    PART(found_uv());
     return 0;
 }
 
@@ -6408,9 +6518,9 @@ static int hud_hidden_run(void)
     CHECK(flats_seen[1][ID(hud_shown)].draws == 0);
     CHECK(later_flats.count == 2 && later_flats.flat[0].kind == FLAT_LAYER &&
           later_flats.flat[0].count == 0);
-    CHECK(first_room() ==
-          (Uint32)(FIRST_ROOM + later_draws.count * SPRITE_ROOM +
-                   (later_flats.count + HUD_MOST) * FLAT_ROOM));
+    CHECK(first_room() == (Uint32)(FIRST_ROOM(PRESENT_VSYNC_COUNTS) +
+                                   later_draws.count * SPRITE_ROOM +
+                                   (later_flats.count + HUD_MOST) * FLAT_ROOM));
     /* still hidden: the redraw draws nothing */
     redraws = hud_redraws;
     CHECK(frame(2) == SHOWN_BOTH && fault == 0);
@@ -8162,6 +8272,60 @@ static int case_welded(void)
     return 0;
 }
 
+/* a task whose step 0 and step 1 take extra TMU0 counts, simulating a 240 MHz
+ * SH-4 clock alongside 1.2x-scaled PVR render_time and ta_time */
+static Uint32 overclock_step0_extra, overclock_step1_extra;
+static void overclock_step(struct task *task)
+{
+    stepped();
+    clock_now +=
+        frame_step == 0 ? overclock_step0_extra : overclock_step1_extra;
+    gated_draw(task);
+    task->work->pos.x += 1.0F;
+}
+
+/* 67. 240 MHz overclocked TMU0 budget (present_vsync_counts = 15641): PVR
+ * render_time and ta_time measured in 1.2x faster TMU0 ticks fail pvr_fits
+ * and first_fits against hardcoded 13034, but engage the split and show both
+ * pictures once calibrated to 15641 */
+static int case_overclock(void)
+{
+    struct fake *mover;
+    Float b;
+    int f;
+
+    start();
+    mover = make(overclock_step, gated_draw, 0.0F);
+    overclock_step0_extra = 9500 - STEP_COUNTS;
+    overclock_step1_extra = 2000 - STEP_COUNTS;
+    kmiIntStatisticData.ta_time = 3100;
+    kmiIntStatisticData.render_time = 12200;
+    /* against uncalibrated 13034, both first_fits and pvr_fits refuse */
+    present_vsync_counts = VSYNC_COUNTS;
+    CHECK(frame(2) == HELD_FIRST && fault == 0);
+    overclock_step0_extra = 0;
+    CHECK(frame(2) == HELD_PVR && fault == 0);
+    /* with the calibrated 240 MHz VBlank budget (15641), both halves and PVR
+     * deadlines fit cleanly, engaging the split and showing both pictures */
+    overclock_step0_extra = 9500 - STEP_COUNTS;
+    present_vsync_counts = 15641;
+    for (f = 0; f < ENGAGE_FRAMES; f++) {
+        CHECK(frame(2) == HELD_NONE && fault == 0);
+    }
+    CHECK(engaged && planned);
+    for (f = 0; f < 3; f++) {
+        b = mover->work.pos.x;
+        CHECK(frame(2) == SHOWN_BOTH && fault == 0);
+        SHOWS(0, mover, b, 0.0F);
+        SHOWS(1, mover, b + 1.0F, 0.0F);
+    }
+    present_vsync_counts = VSYNC_COUNTS;
+    overclock_step0_extra = overclock_step1_extra = 0;
+    kmiIntStatisticData.ta_time = 0;
+    kmiIntStatisticData.render_time = 0;
+    return 0;
+}
+
 int main(void)
 {
     static const struct {
@@ -8233,6 +8397,7 @@ int main(void)
         {"fade", case_fade},
         {"destroyed", case_destroyed},
         {"welded", case_welded},
+        {"overclock", case_overclock},
     };
     int line;
     Uint32 i;

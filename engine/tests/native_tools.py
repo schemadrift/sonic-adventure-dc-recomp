@@ -807,10 +807,11 @@ class Marks(unittest.TestCase):
             pace = Path(d, 'src/system/pace.c').read_text(errors='surrogateescape')
             self.assertIn('#include "sa_pc.h"', pace)
             self.assertNotIn('SA_DC_ENGINE', pace)
-            # the copy holds each source, and nothing a source doesn't stand for
+            # the copy holds each source the build's region takes, and nothing a source doesn't stand for
             self.assertEqual({path.relative_to(d).as_posix() for root in marks.ROOTS
                               for path in Path(d, root).rglob('*.[ch]')},
-                             {path.as_posix() for root in marks.ROOTS for path in Path(root).rglob('*.[ch]')})
+                             {path.as_posix() for root in marks.ROOTS for path in Path(root).rglob('*.[ch]')}
+                             - marks.elsewhere())
 
     def test_a_site_ends_the_pass_where_its_source_holds_its_text_another_count_of_times(self):
         # a text the source spells another way, and one it repeats, where one hook would become two
@@ -941,6 +942,24 @@ class Marks(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 unit(d, 'src/a.c', header.replace('char **lines', 'char * *lines'))
 
+    def test_equipment_can_replace_either_link_of_a_ninja_object(self):
+        if not shutil.which('clang'):
+            self.skipTest('no clang')
+        # The caller takes a host pointer to a four-byte field. Check both
+        # ends of that call with the declarations the native game sees.
+        obj = re.search(r'typedef struct obj \{.*?\} NJS_OBJECT;', marks.text_of(ROOT / 'sdk/include/njtypes.h'), re.S)
+        header = 'src/player/player.h'
+        link = re.search(r'static inline void player_rig_set_link\(.*?\n\}', marks.text_of(ROOT / header), re.S)
+        with tempfile.TemporaryDirectory() as d:
+            source = ('typedef unsigned int Uint32; typedef float Float; typedef int Angle; typedef void NJS_MODEL;\n'
+                      'Uint32 player_weld_topology_rev;\n' + marks.ninja(obj[0]) + '\n' + unit(d, header, link[0]) +
+                      '\nvoid equip(NJS_OBJECT *node, NJS_OBJECT *part) {\n'
+                      '    player_rig_set_link(&node->child, part);\n'
+                      '    player_rig_set_link(&node->sibling, part);\n'
+                      '}\n')
+            subprocess.run(['clang', '-fms-extensions', '-fsyntax-only', '-x', 'c', '-'], input=source, text=True,
+                           check=True)
+
     def test_a_tasks_variables_are_marked_as_task_h_spells_them_and_end_the_pass_spelled_another_way(self):
         # the union's pointers, which no struct's mark reaches: a member moved, renamed or given a comment would
         # leave the union the host's 24 bytes
@@ -1013,7 +1032,7 @@ class Marks(unittest.TestCase):
     def test_each_site_names_text_its_source_holds(self):
         # tree() ends the build at a site whose source holds its text another count of times than the site gives
         for path, pairs in marks.SITES.items():
-            text = (ROOT / path).read_text(errors='surrogateescape')
+            text = marks.text_of(ROOT / path)
             for old, new, *count in pairs:
                 with self.subTest(path=path, old=old.splitlines()[0]):
                     self.assertEqual(text.count(old), *count or (1,))
@@ -1035,7 +1054,7 @@ class Marks(unittest.TestCase):
         self.assertEqual(bodies, host)
 
     def test_the_land_tasks_load_and_releases_reach_the_adapter(self):
-        text = (ROOT / 'src/collision/world.c').read_text()
+        text = marks.text_of(ROOT / 'src/collision/world.c')
         for old, new, *_ in marks.SITES['src/collision/world.c']:
             text = text.replace(old, new)
         # the task's own load, once the land is read, and each of its two
@@ -1106,7 +1125,7 @@ class Marks(unittest.TestCase):
         # so a source that changes a guard's first line of code fails here, before the slice builds
         for path in marks.CONSOLE:
             with self.subTest(path):
-                text = (ROOT / path).read_text(errors='surrogateescape')
+                text = marks.text_of(ROOT / path)
                 self.assertEqual(marks.console(path, text).count('#if 0\n'),
                                  text.count('#if 0\n') + sum(marks.CONSOLE[path].values()))
 
@@ -1801,7 +1820,7 @@ class Programs(unittest.TestCase):
 
     def keep(self, rest, *sources, first='', rows='', live=None, explore=False):
         """each program's kept names, the rest's object given rest's C. first and rows are the rows of
-        config/1st_read/imports.txt and of config/imports.txt, and live the images the memory contract lets each
+        config/jp/1st_read/imports.txt and of config/imports.txt, and live the images the memory contract lets each
         program take names from: none, where it names none, and every program for the rest"""
         with tempfile.TemporaryDirectory() as d:
             names = []
@@ -1811,8 +1830,8 @@ class Programs(unittest.TestCase):
                 names.append(f'p{i}')
             Path(d, 'rest.c').write_text(rest)
             subprocess.run([*self.cc, '-c', '-o', f'{d}/rest.o', f'{d}/rest.c'], check=True)
-            Path(d, 'config/1st_read').mkdir(parents=True)
-            Path(d, 'config/1st_read/imports.txt').write_text(first)
+            Path(d, 'config/jp/1st_read').mkdir(parents=True)
+            Path(d, 'config/jp/1st_read/imports.txt').write_text(first)
             Path(d, 'config/imports.txt').write_text(rows)
             argv = ['programs.py', *(['--explore'] if explore else []), d, *names, '--', f'{d}/rest.o']
             with mock.patch.object(sys, 'argv', argv), mock.patch.object(programs, 'ROOT', Path(d)), \
@@ -1939,6 +1958,8 @@ class Coff(unittest.TestCase):
 class Census(unittest.TestCase):
     def census(self, files):
         """census.py's lines for a tree of files, whose compiler says nothing of any"""
+        # the tool gives its compiler the build's region, which the tree's table of regions numbers
+        files = {'config/regions.txt': (ROOT / 'config/regions.txt').read_text(), **files}
         with tempfile.TemporaryDirectory() as d:
             for path, text in files.items():
                 Path(d, path).parent.mkdir(parents=True, exist_ok=True)
