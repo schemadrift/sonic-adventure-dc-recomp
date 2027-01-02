@@ -273,13 +273,13 @@ The SH-4 has 16 KB of operand cache. Address bits 5–13 select a cache set. For
 
 - When `.data` has its own boundary, content comes first so later objects can’t shift the models. In `.rodata`, strings come last so they can’t shift the tables. Objects can still move within a section.
 - Where `data` rows open a section, the rest of the section gets its own 16 KB boundary.
-- [`task.c`](src/system/task.c) aligns the heap to 16 KB. [`model.c`](src/draw/model.c) puts the first 8 KiB of draw scratch (256 points) in sets 0–255. Palettes 0–3 and `draw_unlit_offsets` occupy sets 256–511 in `.bss.sa1_live_colors`.
+- [`task.c`](src/system/task.c) aligns the heap to 16 KB. [`model.c`](src/draw/model.c) starts the draw scratch past `_nj_parameterkm_` (or on set 0 when the line past that header lies in sets 128–511), keeping the scratch up to set 255 clear of palettes 0–3 and `draw_unlit_offsets` in sets 256–511 of `.bss.sa1_live_colors`.
 
 An image’s `kernel.txt` can select sections with `starts` or turn off alignment with `packed`. Japan’s [`1ST_READ.BIN`](config/jp/1st_read/kernel.txt) fits by placing `.data` directly after `.rodata`. [`EV0034`](config/jp/ev0034/kernel.txt) uses `packed`. If an image outgrows its load area, the build reports the byte budget.
 
 ### Instruction cache
 
-The SH-4 has 8 KB for instructions. The Japanese build uses `kernel.txt` to place hot code in that cache. Five draw kernels at the front of [`1ST_READ.BIN`](config/jp/1st_read/kernel.txt) occupy disjoint cache sets. Other windows hold object walks, collision sweeps, land culling, near clipping and sprites. [Emerald Coast](config/jp/stg01/kernel.txt) fits the pier pieces and the orca rock around the main executable’s draw code. [`MOVIE.BIN`](config/jp/movie/kernel.txt) keeps the code every picture runs clear of the I/P and B macroblock loops, which can share sets.
+The SH-4 has 8 KB for instructions. `kernel.txt` places hot code in that cache. In every region, [`MOVIE.BIN`](config/jp/movie/kernel.txt) keeps the code every picture runs clear of the I/P and B macroblock loops, which can share sets. In the Japanese build, five draw kernels at the front of [`1ST_READ.BIN`](config/jp/1st_read/kernel.txt) occupy disjoint cache sets, other windows hold object walks, collision sweeps, land culling, near clipping and sprites, and [Emerald Coast](config/jp/stg01/kernel.txt) fits the pier pieces and the orca rock around the main executable’s draw code.
 
 In a table with `window` rows, each kernel gets a run of cache lines with room to grow. Otherwise it has only the lines its code fills. The link checks the window bounds and looks for collisions within a kernel and between kernels that can run together. An `over` row allows a specific overlap.
 
